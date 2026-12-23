@@ -1,6 +1,8 @@
 # Blood changelog
 
-## Unreleased
+## 0.1.0 · 2026-12-23
+
+First Git release: `blood-v0.1.0` for Blood 0.0.19.
 
 - Install the native `magi` library from the `blood/` Git subdirectory.
 - `Tokenizer.new()?` selects o200k_base. `Tokenizer.for_encoding(encoding)?`

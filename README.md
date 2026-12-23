@@ -15,10 +15,10 @@ does not apply. No model-name lookup.
 
 ## Blood
 
-After this layout reaches `main`, add the Git dependency from your app:
+Add the Git dependency from your Blood 0.0.19 app:
 
 ```sh
-blood pkg add https://github.com/magimetal/magi-tokenizer.git --branch=main --path=blood --name=magi
+blood pkg add https://github.com/magimetal/magi-tokenizer.git --tag=blood-v0.1.0 --path=blood --name=magi
 ```
 
 Keep `package.lock` for reproducible builds. Blood reserves the name `blood`,

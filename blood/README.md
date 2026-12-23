@@ -6,14 +6,14 @@ see [upstream safety notes](https://github.com/anomalyco/blood/blob/v0.0.19/.git
 
 ## Install
 
-From a Blood 0.0.19 application, once this revision is on main:
+From a Blood 0.0.19 application:
 
 ```sh
-blood pkg add https://github.com/magimetal/magi-tokenizer.git --branch=main --path=blood --name=magi
+blood pkg add https://github.com/magimetal/magi-tokenizer.git --tag=blood-v0.1.0 --path=blood --name=magi
 ```
 
 Blood reserves `blood` as a package name. Use `--name=magi` and keep
-`package.lock`. Replace `--branch=main` with `--rev=FULL_COMMIT_SHA` to
+`package.lock`. Replace `--tag=blood-v0.1.0` with `--rev=FULL_COMMIT_SHA` to
 select a specific revision. No install scripts or capability grants needed.
 
 ```blood

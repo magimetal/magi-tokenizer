@@ -368,3 +368,21 @@ test "fallback resolves ties across blocks and ignores padded lanes" {
         }
     }
 }
+
+test "o200k lowercase runs preserve marks, case transitions and contractions" {
+    provide { std.sys.Host } {
+        let m = Tokenizer.open("tables", .O200kBase)?
+        for n in 1..=48 {
+            let tail = std.text.repeat("a", n)
+            let first = "ABCDEFG$tail"
+            let second = "É${tail}́中abc'ſ"
+            let text = "${first}${second}Z9"
+            let it = m.pieces(text)
+            assert it.next() == .Some(first)
+            assert it.next() == .Some(second)
+            assert it.next() == .Some("Z")
+            assert it.next() == .Some("9")
+            assert it.next().is_none()
+        }
+    }
+}

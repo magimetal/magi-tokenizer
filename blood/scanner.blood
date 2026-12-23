@@ -108,7 +108,13 @@ priv fn letters(classes: [u8], b: [u8], start: u64, first: Atom) -> (u64, u64) {
     }
     while (a.flags & 16) != 0 {
         last = a.end
-        if last == start + 8 { last = skip_lower(b, last) }
+        // Lowercase ASCII cannot restart the uppercase alternative. Stop
+        // before the first other byte so marks and contractions still match.
+        loop {
+            if last == start + 8 { last = skip_lower(b, last) }
+            if last == b.len() || b[last] < 'a' || b[last] > 'z' { break }
+            last += 1
+        }
         a = atom(classes, b, last)
     }
     if last != 0 { return (contraction(b, last, false), 0) }

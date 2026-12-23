@@ -15,3 +15,9 @@ First Git release: `blood-v0.1.0` for Blood 0.0.19.
   Pass the tokenizer first to parallel and batch functions.
 - For in-memory data use `Tokenizer.from_snapshot` (owned) or
   `Tokenizer.from_vocabulary` (borrowed). Both take Unicode bytes directly.
+
+### Release verification
+
+Full unfiltered release benchmark passed on `93597d13d1f6057805b3076561c6ebd4d2ee536f`
+with embedded Blood, including `fixture_200k` and `session_snapshots` for all
+six encodings (84 encoding/workload combinations). Both GitHub CI workflows passed.

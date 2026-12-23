@@ -1,0 +1,53 @@
+namespace magi
+
+// A cheap prefix test proposes a period. Only a full byte comparison can
+// establish that shifting by that period preserves the piece, tail included.
+priv fn repeat_stride(b: [u8]) -> Option<u64> {
+    for period in 1..=64 {
+        if !std.bytes.eq(b[..64], b[period..period+64]) { continue }
+        if !std.bytes.eq(b[..b.len()-period], b[period..]) { return .None }
+        let stride = period
+        while stride < 512 { stride *= 2 }
+        return .Some(stride)
+    }
+    .None
+}
+
+// Find a token common to two copies of the same encoded window shifted by
+// stride. Matching end AND id is the same stitch condition as in windows().
+priv fn repeat_seam(t: Tables, ids: [u32], stride: u64) -> Option<(u64, u64)> {
+    let left: u64 = 0
+    let a = t.lengths[ids[0].to_u64()].to_u64() + stride
+    let b: u64 = 0
+    for right in 0..ids.len() {
+        b += t.lengths[ids[right].to_u64()].to_u64()
+        while a < b {
+            left += 1
+            a += t.lengths[ids[left].to_u64()].to_u64()
+        }
+        if a == b && ids[left] == ids[right] { return .Some((left+1, right+1)) }
+    }
+    .None
+}
+
+// Keep both real ends, including any incomplete repetition. The entire
+// piece is a chain of byte-identical overlapping windows. Each seam in
+// that chain is the same shared token translated by one stride, so each
+// step inserts exactly ids[lo..hi]. No output is modified until proven.
+priv fn periodic(t: Tables, b: [u8], mut out: Vec<u32>, emit: bool) -> Option<u64> {
+    let stride = repeat_stride(b)?
+    let extra = b.len() / stride - 2
+    let sample = b[..b.len()-extra*stride]
+    let ids: Vec<u32> = []
+    let _size = windows(t, sample, mut ids, true, Harness {})?
+    let seam = repeat_seam(t, ids, stride)?
+    let count = ids.len() + extra * (seam.1 - seam.0)
+    if emit {
+        let cycle = ids.slice(seam.0, seam.1)
+        out.reserve(count)
+        for i in 0..seam.1 { out.push(ids[i]) }
+        for i in 0..extra { out.append_copy(cycle) }
+        for i in seam.1..ids.len() { out.push(ids[i]) }
+    }
+    .Some(count)
+}

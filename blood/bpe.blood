@@ -382,6 +382,14 @@ priv fn ordinary(m: Tokenizer, b: [u8], mut out: Vec<u32>, emit: bool, mut h: Ha
         if piece.len() <= 128 {
             count += short(m.tables, piece, mut out, emit)
         } else {
+            // Keep every stitch observable when testing forced fallback.
+            if piece.len() >= 8192 && h.fail_after_stitches.is_none() {
+                if periodic(m.tables, piece, mut out, emit) is .Some(n) {
+                    count += n
+                    i = end
+                    continue
+                }
+            }
             let saved = out.len()
             if windows(m.tables, piece, mut out, emit, h) is .Some(n) {
                 count += n

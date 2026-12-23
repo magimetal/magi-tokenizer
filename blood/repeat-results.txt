@@ -1,0 +1,11 @@
+Apple M5 Pro, macOS 27.0.1 arm64 | release | Blood 0.0.19 | rustc 1.99.1
+BLOOD_THREADS=4 MAGI_TOKENIZER_SOURCE=src:bench/src MAGI_TOKENIZER_BLOOD=blood MAGI_TOKENIZER_BLOOD_BASELINE=blood/.blood/before-runs/tokenizer target/release/magi-tokenizer-bench bench long_runs
+base = Blood before periodic stitching, blood = updated Blood, magi = Rust. All timed operations serial.
+Five samples of at least 150 ms per operation. Numbers are medians. Rightmost speedups refer to Rust.
+Harmony and p50k_edit shared ordinary paths checked but not timed. Optional fixtures unavailable.
+
+encoding/workload                 MiB |    magi cnt  tiktok cnt  bpeoai cnt |    magi enc  tiktok enc  bpeoai enc |    base cnt    base enc |   blood cnt   blood enc | speedup vs tiktoken / bpe-openai
+o200k/long_runs                 1.678 |   635.7MiB/s     9.7MiB/s   110.1MiB/s |   626.6MiB/s     9.7MiB/s   104.0MiB/s |   689.7MiB/s   525.6MiB/s |  1120.4MiB/s  1083.4MiB/s | count 65.47x/5.77x encode 64.53x/6.02x
+cl100k/long_runs                1.678 |   649.8MiB/s    10.4MiB/s    79.8MiB/s |   642.4MiB/s    10.4MiB/s    75.3MiB/s |   624.8MiB/s   455.3MiB/s |  1059.6MiB/s  1006.4MiB/s | count 62.57x/8.14x encode 61.86x/8.53x
+r50k/long_runs                  1.678 |   760.3MiB/s    15.5MiB/s           - |   713.3MiB/s    15.5MiB/s           - |   443.1MiB/s   283.2MiB/s |  1017.8MiB/s   929.1MiB/s | count 49.13x encode 46.09x
+p50k/long_runs                  1.678 |   786.5MiB/s    10.4MiB/s           - |   736.3MiB/s    10.4MiB/s           - |   518.7MiB/s   341.1MiB/s |  1006.1MiB/s   957.3MiB/s | count 75.48x encode 70.67x

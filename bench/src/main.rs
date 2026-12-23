@@ -476,8 +476,13 @@ fn bench(filter: Option<&str>) -> Result<()> {
     } else {
         ""
     };
+    let document = if !extra.is_empty() && env::var_os("MAGI_TOKENIZER_BLOOD_DOCUMENT").is_some() {
+        "     doc cnt     doc enc |"
+    } else {
+        ""
+    };
     println!(
-        "{:<27} {:>9} | {:>11} {:>11} {:>11} | {:>11} {:>11} {:>11} |{extra}{batch} speedup vs tiktoken / bpe-openai",
+        "{:<27} {:>9} | {:>11} {:>11} {:>11} | {:>11} {:>11} {:>11} |{extra}{batch}{document} speedup vs tiktoken / bpe-openai",
         "encoding/workload", "MiB", "magi cnt", "tiktok cnt", "bpeoai cnt", "magi enc", "tiktok enc", "bpeoai enc"
     );
     for encoding in &encodings() {

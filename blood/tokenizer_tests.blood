@@ -73,7 +73,8 @@ test "periodic cache hits keep absolute positions without fallback" {
     provide { std.sys.Host } {
         let m = Tokenizer.open("tables", .O200kBase)?
         let text = std.text.repeat("a", 30000)
-        let h = Harness {}
+        // Non-empty hook disables bulk repetition; exercise the window cache itself.
+        let h = Harness { fail_after_stitches: .Some(std.u64.MAX) }
         let ids: Vec<u32> = []
         let n = ordinary(m, text, mut ids, true, mut h)
         assert h.fallback_pieces == 0
@@ -180,5 +181,103 @@ test "parallel batches keep input order and isolation" {
                 assert counts[i] == ids[i].len()
             }
         }
+    }
+}
+
+test "document cuts preserve whole scanner pieces at adversarial boundaries" {
+    provide { std.sys.Host } {
+        let encodings: Vec<Encoding> = [.O200kBase, .Cl100kBase, .R50kBase]
+        let text = "🧠你好   CAN'T A'ſ\n12 3456.\n/\r\n  ǘ 中文　 a\t 1\n𐀀 <|endoftext|>  !\n  123,45,६,xy,,!"
+        for e in encodings {
+            let m = Tokenizer.open("tables", e)?
+            let expected = m.encode_ordinary(text)
+            let cuts: u64 = 0
+            for i in 1..text.len() {
+                if document_cut(m, text, i, i+1) is .Some(end) {
+                    let left = m.encode_ordinary(text[..end])
+                    m.encode_ordinary_into(text[end..], mut left)
+                    assert left == expected
+                    cuts += 1
+                }
+            }
+            assert cuts >= 8
+        }
+    }
+}
+
+test "numeric tables split without whitespace" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let m = Tokenizer.open("tables", .O200kBase)?
+        let text = std.text.repeat("1234,567,0,9,", 12000)
+        assert document_spans(m, text, 4).len() == 4
+        let ids = m.encode_ordinary(text)
+        assert m.encode_ordinary_parallel(text) == ids
+        assert m.count_ordinary_parallel(text) == ids.len()
+    }
+}
+
+test "single-document parallelism preserves order across cuts, gaps and serial fallback" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let encodings: Vec<Encoding> = [.O200kBase, .O200kHarmony, .Cl100kBase, .R50kBase, .P50kBase, .P50kEdit]
+        let blocks = std.text.repeat("We'LL 你好😀\r\n !\n/\t A'ſ 1234567 <|endoftext|> ", 4000)
+        let long = std.text.repeat("你", 49152)
+        let gap = std.text.repeat("z", 65536)
+        let mixed = "$gap $gap"
+        for e in encodings {
+            let m = Tokenizer.open("tables", e)?
+            assert document_spans(m, blocks, 4).len() == 4
+            assert document_spans(m, blocks, 1).is_empty()
+            assert document_spans(m, long, 4).is_empty()
+            assert document_spans(m, mixed, 4).len() == 2
+            let samples = ["", "short", blocks.clone(), long.clone(), mixed.clone()]
+            for text in samples {
+                let expected = m.encode_ordinary(text)
+                assert m.count_ordinary_parallel(text) == expected.len()
+                assert m.encode_ordinary_parallel(text) == expected
+            }
+        }
+    }
+}
+
+test "periodic stitching matches byte-only tournament with partial cycles and append" {
+    provide { std.sys.Host } {
+        let bases: Vec<Encoding> = [.O200kBase, .Cl100kBase, .R50kBase, .P50kBase]
+        let units = ["a", " ", "ab", "abcde", "你好世界", "\r\n", "\u{301}", "1234567890", "xyzzyplugh", "!@#%&*()"]
+        for base in bases {
+            let m = Tokenizer.open("tables", base)?
+            for unit in units {
+                let text = std.text.repeat(unit, 10000 / unit.len() + 1)
+                let b: [u8] = text
+                let sizes: Vec<u64> = [8192, 8193, 9999]
+                for size in sizes {
+                    let piece = b[..size]
+                    let expected: Vec<u32> = [12345]
+                    let n = whole(m.tables, piece, mut expected, true)
+                    let ids: Vec<u32> = [12345]
+                    let bulk = periodic(m.tables, piece, mut ids, true)
+                    assert bulk == .Some(n) && ids == expected
+                    let sink: Vec<u32> = [12345]
+                    assert periodic(m.tables, piece, mut sink, false) == .Some(n)
+                    assert sink == [12345]
+                }
+            }
+        }
+    }
+}
+
+test "reject false repetitions before touching caller output" {
+    provide { std.sys.Host } {
+        let m = Tokenizer.open("tables", .O200kBase)?
+        let run = std.text.repeat("a", 10000)
+        let ids: Vec<u32> = [42]
+        assert periodic(m.tables, run, mut ids, false).is_some()
+        let tail = "${run}b"
+        let mid = "${tail}$run"
+        assert periodic(m.tables, tail, mut ids, true).is_none()
+        assert periodic(m.tables, mid, mut ids, true).is_none()
+        assert ids == [42]
+        let expected: Vec<u32> = []
+        let n = whole(m.tables, mid, mut expected, true)
+        assert m.encode_ordinary(mid) == expected && m.count_ordinary(mid) == n
     }
 }

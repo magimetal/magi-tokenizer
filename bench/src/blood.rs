@@ -78,6 +78,13 @@ pub(super) fn compare(encoding: &Encoding, texts: &[String], mode: &str) -> Resu
             columns.push_str("           -           - |");
         }
     }
+    if env::var_os("MAGI_TOKENIZER_BLOOD_DOCUMENT").is_some() && matches!(mode, "ordinary" | "special") {
+        if mode == "ordinary" && texts.len() == 1 {
+            columns.push_str(&run(&dir.join("tokenizer"), encoding, "document", &input, mib)?);
+        } else {
+            columns.push_str("           -           - |");
+        }
+    }
     Ok(columns)
 }
 

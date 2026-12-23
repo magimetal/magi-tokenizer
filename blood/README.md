@@ -58,6 +58,37 @@ let text = m.decode(ids)
 * `token_bytes(id)` and `decode_bytes(ids)` return `.None` for unknown IDs. `decode(ids)` also rejects invalid UTF-8.
 * Read `m.encoding.ordinary_token_count()` and `m.special_tokens` (sorted `text`, `id` entries) instead of Rust module constants.
 
+## One large document
+
+Use `m.encode_ordinary_parallel(text)` or `m.count_ordinary_parallel(text)`
+inside `provide { std.tasks.PoolTasks }`. Both require `std.tasks.Tasks`.
+These opt-in methods treat special spellings as ordinary text. Existing
+serial methods and special-token policies are unchanged.
+
+Each worker gets a contiguous span. The planner targets at least 32 KiB per
+span and searches up to 1 KiB forward for a scanner boundary. If a search
+fails, adjacent spans stay together. Inputs under 64 KiB, one-worker pools
+and documents without safe cuts use serial processing. Encoding combines
+worker outputs in order, temporarily holding both partial and final lists.
+Counting adds only per-span counts.
+
+[Single-document measurements](document-results.txt) compare four workers
+against serial Blood on the same inputs. Across eight source and multilingual
+rows, median speedups were 3.62× for counting and 3.47× for encoding. Four
+separator-free CJK rows used serial fallback and do not enter these medians.
+Timing includes planning and output assembly. Rust columns are single-threaded.
+Optional private fixtures were unavailable.
+
+```sh
+BLOOD_THREADS=4 MAGI_TOKENIZER_SOURCE=src:bench/src \
+  MAGI_TOKENIZER_BLOOD=blood MAGI_TOKENIZER_BLOOD_DOCUMENT=1 \
+  cargo run --release -p magi-tokenizer-bench -- bench source_1MiB
+```
+
+Use filters `multilingual` and `random_cjk_ineligible` for the other rows.
+Document columns measure only ordinary workloads with one input. Use batch
+mode below for independent inputs.
+
 ## Parallel batches
 
 Use `m.encode_ordinary_batch(texts)` or `m.count_ordinary_batch(texts)` for
@@ -90,6 +121,23 @@ the machine and timing protocol below, not a parallel Rust comparison.
   space blocks when those bytes belong to the same scanner alternative.
   Mixed blocks return to scalar handling. Window stitching reads one byte
   per token from a length index (one additional byte per ordinary ID).
+* For pieces of at least 8 KiB, test for periods up to 64 bytes. Verify
+  every byte against its shifted counterpart, including partial repeats.
+  Encode a bounded sample, then look for identical token IDs at ends one
+  stride apart. Each overlapping copy shares that same stitch point.
+  Copy the intervening IDs in bulk or add their count without expanding
+  the output. Without a verified period and stitch, use normal windows.
+  Forced fallback tests bypass this shortcut.
+
+### Repeated text
+
+[Serial comparison](repeat-results.txt) uses the nine inputs in `long_runs`,
+1.678 MiB combined. Compared with the Blood executable saved immediately
+before this change, encoding rose from 283.2 to 929.1 MiB/s for r50k and
+from 341.1 to 957.3 MiB/s for p50k. These results apply to repeated text,
+not arbitrary documents. Use filter `long_runs` with the command below.
+The baseline includes single-document support, but neither build uses
+parallel workers for these measurements.
 
 ## Compare performance (original SIMD milestone, b5d1195)
 

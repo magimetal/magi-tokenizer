@@ -1,0 +1,66 @@
+namespace magi
+
+// Never cut a BPE piece. A space after a non-whitespace scalar starts a
+// new piece in all three scanners (possibly a prefix for the next word).
+// LF can attach to punctuation, so accept it only after a letter or number.
+// A comma following a number always ends the numeric run; this also splits
+// dense data tables with no whitespace. Never cut inside a whitespace run.
+priv fn document_cut(m: Tokenizer, text: str, target: u64, limit: u64) -> Option<u64> {
+    let b: [u8] = text
+    let i = target
+    while i < limit {
+        i = b.find_byte3(i, limit, ' ', 10, ',')
+        if i == limit { break }
+        let prev = text.floor_char_boundary(i - 1)
+        let base = atom(m.scanner.classes, b, prev).flags & 7
+        if base == 2 || (base == 1 && b[i] != ',') || (base == 0 && b[i] == ' ') {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+@derive(Copy)
+priv struct Span { start: u64, end: u64 }
+
+// Bounded searches keep separator-free text cheap. A missed cut coalesces
+// adjacent spans; an empty plan means use the normal serial implementation.
+priv fn document_spans(m: Tokenizer, text: str, width: u64) -> Vec<Span> {
+    let spans: Vec<Span> = []
+    let parts = std.num.min(width, text.len() / 32768)
+    if parts < 2 { return spans }
+    let step = text.len() / parts
+    let start: u64 = 0
+    for i in 1..parts {
+        let target = i * step
+        if document_cut(m, text, target, target + 1024) is .Some(end) {
+            spans.push(Span { start, end })
+            start = end
+        }
+    }
+    if start != 0 { spans.push(Span { start, end: text.len() }) }
+    spans
+}
+
+/// Encode one document in scanner-safe spans. Preserve serial token order.
+pub fn Tokenizer.encode_ordinary_parallel(m: Tokenizer, text: str) -> Vec<u32> needs { std.tasks.Tasks } {
+    let spans = document_spans(m, text, std.tasks.Tasks.width())
+    if spans.is_empty() { return m.encode_ordinary(text) }
+    let chunks = std.tasks.par_map(spans) { span => m.encode_ordinary(text[span.start..span.end]) }
+    let total: u64 = 0
+    for ids in chunks { total += ids.len() }
+    let out: Vec<u32> = Vec.with_capacity(total)
+    for ids in chunks { out.append_copy(ids) }
+    out
+}
+
+/// Count one document without materializing a list of token IDs.
+pub fn Tokenizer.count_ordinary_parallel(m: Tokenizer, text: str) -> u64 needs { std.tasks.Tasks } {
+    let spans = document_spans(m, text, std.tasks.Tasks.width())
+    if spans.is_empty() { return m.count_ordinary(text) }
+    let counts = std.tasks.par_map(spans) { span => m.count_ordinary(text[span.start..span.end]) }
+    let total: u64 = 0
+    for count in counts { total += count }
+    total
+}

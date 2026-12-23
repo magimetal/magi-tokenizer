@@ -4,38 +4,62 @@ Native Blood 0.0.19. No Rust library, subprocess, FFI, or third-party package re
 Rust remains available as reference and benchmark driver. Blood is pre-alpha;
 see [upstream safety notes](https://github.com/anomalyco/blood/blob/v0.0.19/.github/SECURITY.md).
 
-## Build and test
+## Install
 
-Install [Blood 0.0.19](https://github.com/anomalyco/blood/releases/tag/v0.0.19) and Clang 16+.
-From repository root:
+From a Blood 0.0.19 application, once this revision is on main:
 
 ```sh
-(cd blood && blood check && blood lint && blood build --release -o tokenizer)
-blood/tokenizer prepare . blood/tables
-(cd blood && BLOOD_NO_VERDICT_CACHE=1 blood test --release)
-printf %s 'Hello, world!' | blood/tokenizer encode blood/tables o200k_base
+blood pkg add https://github.com/magimetal/magi-tokenizer.git --branch=main --path=blood --name=magi
+```
+
+Blood reserves `blood` as a package name. Use `--name=magi` and keep
+`package.lock`. Replace `--branch=main` with `--rev=FULL_COMMIT_SHA` to
+select a specific revision. No install scripts or capability grants needed.
+
+```blood
+namespace demo
+
+pub fn main() -> u8 fails { Malformed } {
+    let m = magi.Tokenizer.new()?
+    let ids = m.encode_ordinary("Hello, world!")
+    if ids != [13225, 11, 2375, 0] { return 1 }
+    if m.decode(ids) != .Some("Hello, world!") { return 1 }
+    0
+}
+```
+
+`new()?` uses o200k_base. For other encodings, call
+`magi.Tokenizer.for_encoding(.Cl100kBase)?`. The package contains four
+rank streams and Unicode 16 classes. Initialization decodes the selected
+stream and builds lookup tables in memory. `Malformed` reports invalid data.
+Build once, reuse for successive calls. No files or network needed.
+
+On Apple M5 Pro, default initialization plus first count took 44 ms
+(median of 11 processes, 29.39 MiB peak resident memory). The six-encoding
+example executable was 3.8 MiB. For low startup latency, see optional
+[file loading](#fast-startup-with-immutable-vocabulary-files).
+
+## Build from source
+
+Run at repository root with Blood 0.0.19 and Clang 16+:
+
+```sh
+blood check && blood lint && blood test --release
+blood build demo.main --release -o .blood/demo && .blood/demo
+blood build magi_cli.main --release -o blood/tokenizer
+printf %s 'Hello, world!' | blood/tokenizer encode-embedded o200k_base
 # [13225,11,2375,0]
 ```
 
-**Table compatibility:** Current build reads MAGI3 and MAGI4. Run `prepare`
-to enable new merge optimizations. Older executables reject MAGI4. Keep
-separate table directories when comparing builds. Rebuild MAGI2 files.
-
-Run `prepare` before tests and after changing vocabulary data, Unicode tables,
-or table format. It reads four `assets/*.tiktoken` files and numeric Unicode 16
-arrays from `src/unicode_classes.rs`. It checks rank order, token lengths, ordinary
-counts, and merge-pair counts. Use only trusted tables from compatible builds.
-For deployment, copy executable, `tables/unicode.bin`, and required vocabulary
-files. See [NOTICE](../NOTICE) and [LICENSE](../LICENSE) for attribution and terms.
+See [NOTICE](NOTICE) and [LICENSE](LICENSE) for attribution and terms.
 
 ## Verify on another host
 
-Build and prepare on target host with Blood 0.0.19. From repository root,
-run native tests above, then compare against Rust without throughput timing:
+After building CLI, compare embedded tables against references without timing:
 
 ~~~sh
-MAGI_TOKENIZER_BLOOD=blood BLOOD_THREADS=4 \
-  cargo run --release -p magi-tokenizer-bench -- verify
+MAGI_TOKENIZER_BLOOD=blood MAGI_TOKENIZER_BLOOD_EMBEDDED=1 BLOOD_THREADS=4 \
+  cargo run --release --manifest-path bench/Cargo.toml -- verify
 ~~~
 
 Use a trusted build directory. Leave `MAGI_TOKENIZER_BLOOD_BASELINE` unset
@@ -53,18 +77,16 @@ does not verify runtime behavior on another host.
 
 ## Library
 
-Use `magi` as workspace dependency (`Dep { name: "magi" }`). When adding this
-package to an existing Blood workspace, move `toolchain: "0.0.19"` to workspace
-root. Load tables once with filesystem access. Text operations need no services.
+Inside this workspace, use `Dep { name: "magi" }`. Serial methods need no services.
 
 ```blood
-let m = magi.Tokenizer.open("blood/tables", .O200kBase)?
+let m = magi.Tokenizer.new()?
 let ids = m.encode_ordinary("Hello, world!")
 let n = m.count_ordinary("Hello, world!")
 let text = m.decode(ids)
 ```
 
-| Encoding | Blood variant | Vocabulary file |
+| Encoding | Blood variant | Optional export |
 |---|---|---|
 | o200k_base | .O200kBase | o200k_base.bin |
 | o200k_harmony | .O200kHarmony | o200k_base.bin |
@@ -79,14 +101,32 @@ let text = m.decode(ids)
 * `encode(text, allowed)` returns a result. First disallowed special → `DisallowedSpecialToken` with `token` spelling and `position` in UTF-8 bytes.
 * Replace `encode` with `count` for each mode except `_into`. Count does not build an output list.
 * `token_bytes(id)` and `decode_bytes(ids)` return `.None` for unknown IDs. `decode(ids)` also rejects invalid UTF-8.
-* Read `m.encoding.ordinary_token_count()` and `m.special_tokens` (sorted `text`, `id` entries) instead of Rust module constants.
+* Read `m.encoding().ordinary_token_count()` and `m.special_tokens()` for vocabulary metadata.
+
+### Optional workspace adapters
+
+The Git dependency above needs no host services. In this repository, add
+`Dep { name: "magi_host" }` alongside `Dep { name: "magi" }` to use the
+[filesystem and worker adapters](../extras/host/). File operations need
+`std.sys.Fs`. Parallel operations need `std.tasks.Tasks`. See the
+[CLI](../tools/cli/) for service wiring.
+
+If your app already has trusted MAGI3 or MAGI4 bytes, use the core library
+directly. `magi.Tokenizer.from_snapshot(encoding, move bytes, move classes)?`
+takes ownership. `magi.Tokenizer.from_vocabulary(encoding, bytes, move classes)?`
+borrows the vocabulary. Both own the Unicode bytes from `magi.unicode_bytes()?`.
 
 ### Fast startup with immutable vocabulary files
 
-Use `Tokenizer.open` for snapshots; it owns its bytes. To avoid reading
+Optional file loading trades deployment complexity for faster initialization.
+Export with `blood/tokenizer prepare blood/tables`. This uses packaged data,
+not Rust files. Readers accept trusted MAGI3 and MAGI4 data. Export creates
+MAGI4 with IDX1. Do not export into a live mapped directory.
+
+Use `magi_host.open(dir, encoding)?` for owned snapshots. To avoid reading
 the whole vocabulary on first use, map a **trusted, immutable regular file**
-and lend its bytes to `Tokenizer.from_vocabulary`. Match the encoding and
-vocabulary. This function still reads `unicode.bin` from the directory.
+and lend its bytes to `magi_host.from_vocabulary`. Match the file to the
+encoding. This adapter reads `unicode.bin` from the same directory.
 The caller owns the mapping. Do not write, truncate or regenerate the file
 while mapped. A change to the file can invalidate lookups or crash the
 process. Prepare updates in a separate directory.
@@ -95,14 +135,13 @@ process. Prepare updates in a separate directory.
 let path = std.path.OsPath.from_str("blood/tables/o200k_base.bin")
 let file = std.sys.Fs.mmap_ro_os(path)?
 defer std.ReadMap.close(move file)?
-let m = magi.Tokenizer.from_vocabulary("blood/tables", .O200kBase, file.view_of())?
+let m = magi_host.from_vocabulary("blood/tables", .O200kBase, file.view_of())?
 let count = m.count_ordinary("Hello, world!")
 ~~~
 
 The close operation can fail with `std.os.Errno`. Keep tokenizer, borrowed
-token bytes and worker calls inside mapping lifetime. No extra package
-permissions needed. Current `prepare` appends an optional `IDX1` section to
-MAGI4 files. Borrowed mode trusts these indices. It copies 256 single-byte
+token bytes and worker calls inside mapping lifetime. Borrowed mode trusts
+the optional `IDX1` section in MAGI4 exports. It copies 256 single-byte
 ranks (1 KiB) and reads two-byte ranks and token lengths directly from
 mapped bytes. Older tables without this section rebuild indices at open.
 Existing MAGI4 readers stop at the last token offset. Extra storage:
@@ -112,10 +151,11 @@ Existing MAGI4 readers stop at the last token offset. Extra storage:
 blood/tokenizer startup-mapped blood/tables
 echo 'Hello, world!' | blood/tokenizer encode-mapped blood/tables o200k
 MAGI_TOKENIZER_BLOOD=blood MAGI_TOKENIZER_BLOOD_MAPPED=1 BLOOD_THREADS=4 \
-  cargo run --release -p magi-tokenizer-bench -- verify
+  cargo run --release --manifest-path bench/Cargo.toml -- verify
 ~~~
 
-For both `verify` and `bench`, `MAGI_TOKENIZER_BLOOD_MAPPED` selects mapped
+For both `verify` and `bench`, `MAGI_TOKENIZER_BLOOD_EMBEDDED` selects the
+in-memory constructor. If unset, `MAGI_TOKENIZER_BLOOD_MAPPED` selects mapped
 mode for the current executable only. Set `MAGI_TOKENIZER_BLOOD_BASELINE=blood/tokenizer`
 to compare it with the same binary in owned mode. Set
 `MAGI_TOKENIZER_BLOOD_BASELINE_MAPPED=1` to map the baseline too.
@@ -123,9 +163,9 @@ Unset either mapped flag to turn it off. Even `0` selects mapped mode.
 
 ## One large document
 
-Use `m.encode_ordinary_parallel(text)` or `m.count_ordinary_parallel(text)`
-inside `provide { std.tasks.PoolTasks }`. Both require `std.tasks.Tasks`.
-These opt-in methods treat special spellings as ordinary text. Existing
+Use `magi_host.encode_ordinary_parallel(m, text)` or
+`magi_host.count_ordinary_parallel(m, text)` inside
+`provide { std.tasks.PoolTasks }`. Both treat special spellings as ordinary text. Existing
 serial methods and special-token policies are unchanged.
 
 Each worker gets a contiguous span. The planner targets at least 32 KiB per
@@ -135,7 +175,7 @@ and documents without safe cuts use serial processing. Encoding combines
 worker outputs in order, temporarily holding both partial and final lists.
 Counting adds only per-span counts.
 
-[Single-document measurements](document-results.txt) compare four workers
+[Single-document measurements](../bench/results/document-results.txt) compare four workers
 against serial Blood on the same inputs. Across eight source and multilingual
 rows, median speedups were 3.62× for counting and 3.47× for encoding. Four
 separator-free CJK rows used serial fallback and do not enter these medians.
@@ -143,9 +183,9 @@ Timing includes planning and output assembly. Rust columns are single-threaded.
 Optional private fixtures were unavailable.
 
 ```sh
-BLOOD_THREADS=4 MAGI_TOKENIZER_SOURCE=src:bench/src \
-  MAGI_TOKENIZER_BLOOD=blood MAGI_TOKENIZER_BLOOD_DOCUMENT=1 \
-  cargo run --release -p magi-tokenizer-bench -- bench source_1MiB
+BLOOD_THREADS=4 MAGI_TOKENIZER_SOURCE=rust/src:bench/src \
+  MAGI_TOKENIZER_BLOOD=blood MAGI_TOKENIZER_BLOOD_EMBEDDED=1 MAGI_TOKENIZER_BLOOD_DOCUMENT=1 \
+  cargo run --release --manifest-path bench/Cargo.toml -- bench source_1MiB
 ```
 
 Use filters `multilingual` and `random_cjk_ineligible` for the other rows.
@@ -154,7 +194,7 @@ mode below for independent inputs.
 
 ## Parallel batches
 
-Use `m.encode_ordinary_batch(texts)` or `m.count_ordinary_batch(texts)` for
+Use `magi_host.encode_ordinary_batch(m, texts)` or `magi_host.count_ordinary_batch(m, texts)` for
 independent documents. Both take `[str]`, preserve order and need `std.tasks.Tasks`.
 Provide `std.tasks.PoolTasks` once at program root. Workers borrow vocabulary
 tables. Each document gets its own output. Empty input returns an empty vector.
@@ -166,11 +206,21 @@ workloads. Before timing, benchmark checks every document's IDs and count in
 input order. Timing includes dispatch, output allocation and disposal, not
 process startup or table loading.
 
-[Four-worker results](batch-results.txt): median 3.37× count and 2.56× encode
+[Four-worker results](../bench/results/batch-results.txt): median 3.37× count and 2.56× encode
 versus updated serial Blood across 20 eligible workloads. For single-document
 random CJK, o200k encoding rose from 105.1 to 121.0 MiB/s versus commit
 `b5d1195`. Optional private fixtures were unavailable. Measurements use
 the machine and timing protocol below, not a parallel Rust comparison.
+
+## Embedded performance
+
+[Public comparison](../bench/results/package-results.txt), Apple M5 Pro, Blood 0.0.19:
+after initialization, embedded and owned file-backed throughput differed by
+less than 1% at the median across 42 rows. Individual runs varied: embedded
+r50k long-run encoding was 37% slower than owned, then 5% faster on repeat.
+Embedded Blood beat Rust on all 42 rows in this run, with median ratios of
+1.32× for count and 1.35× for encode. Embedded and mapped modes matched
+all 72 public reference cases. Private workloads were unavailable.
 
 ## Performance design
 
@@ -202,7 +252,7 @@ the machine and timing protocol below, not a parallel Rust comparison.
 
 ### Repeated text
 
-[Serial comparison](repeat-results.txt) uses the nine inputs in `long_runs`,
+[Serial comparison](../bench/results/repeat-results.txt) uses the nine inputs in `long_runs`,
 1.678 MiB combined. Compared with the Blood executable saved immediately
 before this change, encoding rose from 283.2 to 929.1 MiB/s for r50k and
 from 341.1 to 957.3 MiB/s for p50k. These results apply to repeated text,
@@ -212,7 +262,7 @@ parallel workers for these measurements.
 
 ### Scanner selection and ASCII digit groups
 
-[Serial results and repeats](segment-results.txt) compare owned Blood with
+[Serial results and repeats](../bench/results/segment-results.txt) compare owned Blood with
 `ef44a75` on Apple M5 Pro. These results include window reuse and compact
 fallback described below. Both builds used identical MAGI4 tables.
 
@@ -241,7 +291,7 @@ workloads were unavailable.
 
 ### Window reuse and smaller fallback buffers (before scanner changes)
 
-[Release comparisons](window-results.txt) against `ef44a75` on Apple M5 Pro.
+[Release comparisons](../bench/results/window-results.txt) against `ef44a75` on Apple M5 Pro.
 Serial encoding in MiB/s, owned tables, identical prepared files:
 
 | Input | Previous Blood | New Blood | Rust |
@@ -276,7 +326,7 @@ to 55.16 MiB. Medians of five fresh processes per build and mode.
 
 ### Direct index reads and faster pair lookups
 
-[Release results and repeats](index-results.txt), Apple M5 Pro, macOS arm64.
+[Release results and repeats](../bench/results/index-results.txt), Apple M5 Pro, macOS arm64.
 Compared with `09570a2`, mapped o200k open plus first count fell from 0.322
 to 0.168 ms. Peak resident memory fell from 3.50 to 2.59 MiB. Owned mode
 took 1.996 ms and 17.67 MiB. Rust with built-in tables took 0.023 ms and
@@ -310,7 +360,7 @@ Private fixture and session workloads were unavailable.
 
 ### Mapped startup and random CJK
 
-[Release measurements](mapped-results.txt) on Apple M5 Pro. Medians from
+[Release measurements](../bench/results/mapped-results.txt) on Apple M5 Pro. Medians from
 nine fresh processes, warm filesystem cache, o200k open plus first count.
 Peak resident memory covers this small input, not a fully active vocabulary.
 
@@ -333,10 +383,10 @@ No private fixture or session data available.
 
 ### Startup and low-reuse text
 
-[Release results](startup-prefix-results.txt) compare serial Blood against
+[Release results](../bench/results/startup-prefix-results.txt) compare serial Blood against
 `421c779` on Apple M5 Pro. Median o200k open plus first count fell from
 2.348 to 2.120 ms across 11 fresh processes. Rust took 0.023 ms with
-built-in tables. Blood still reads prepared files at startup. Loading
+in tables. This historical Blood build read prepared files at startup. Loading
 checks eight offset differences together and uses scalar checks for
 short tokens, invalid offsets, remaining entries and non-native byte order.
 
@@ -360,7 +410,7 @@ from 202.4 to 199.3 MiB/s on repeat. Private inputs unavailable.
 
 ### Source code and whole-piece fallback (before window reuse)
 
-[Serial results](source-fallback-results.txt) compare against saved
+[Serial results](../bench/results/source-fallback-results.txt) compare against saved
 multilingual build below. Source input: 0.206 MiB from `src:bench/src`.
 Separate ASCII and Unicode checks in letter and punctuation runs, plus
 reuse of identifier merges, improved full-document encoding:
@@ -389,7 +439,7 @@ Normal window processing does not need this whole-piece allocation.
 
 ### Multilingual text, CJK and startup (before source and fallback work)
 
-[Serial results](multilingual-results.txt) compare Blood with commit
+[Serial results](../bench/results/multilingual-results.txt) compare Blood with commit
 `566f5a3`, Rust and both references on Apple M5 Pro. Across 42 timed
 rows, median Blood/Rust ratios were 1.03× for count and 1.02× for encode.
 Blood encoded faster on 22 rows. Source code slowed down on several rows:
@@ -425,8 +475,8 @@ benchmark driver for both builds. Private fixtures unavailable for this run.
 From repository root after build and preparation:
 
 ```sh
-MAGI_TOKENIZER_SOURCE=src:bench/src MAGI_TOKENIZER_BLOOD=blood \
-  cargo run --release -p magi-tokenizer-bench -- bench
+MAGI_TOKENIZER_SOURCE=rust/src:bench/src MAGI_TOKENIZER_BLOOD=blood \
+  cargo run --release --manifest-path bench/Cargo.toml -- bench
 blood/tokenizer startup blood/tables
 /usr/bin/time -l blood/tokenizer memory blood/tables 1 count window
 ```
@@ -444,7 +494,7 @@ that executable on stdin. It does not write corpus files. Memory probe accepts
 `count|encode` and `window|fallback`. Use `/usr/bin/time -l` on macOS for
 peak resident memory. Rust omits table directory argument.
 
-[Measured results](bench-results.txt) use release builds on Apple M5 Pro,
+[Measured results](../bench/results/bench-results.txt) use release builds on Apple M5 Pro,
 macOS 27.0.1 arm64, Blood 0.0.19, rustc 1.99.1, tiktoken-rs 0.12.0 and
 bpe-openai 0.3.2. Each value shows input MiB/s, higher is faster. Source
 workload names specify size limits, not actual sizes. Read MiB column for

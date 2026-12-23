@@ -1,6 +1,5 @@
 Package {
     name: "magi"
     version: "0.1.0"
-    entry: "magi.main"
-    toolchain: "0.0.19"
+    caps: []
 }

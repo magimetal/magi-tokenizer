@@ -1,0 +1,67 @@
+name: Blood package
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install Blood 0.0.19
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/2d107f137191b2c89b36998034017627a48fbf34/tools/install/install.sh -o "$RUNNER_TEMP/blood-install.sh"
+          sh "$RUNNER_TEMP/blood-install.sh" --version 0.0.19
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Check library and consumers
+        run: |
+          blood check && blood lint
+          BLOOD_NO_VERDICT_CACHE=1 BLOOD_THREADS=4 blood test --release
+          blood build demo.main --release -o .blood/demo
+          .blood/demo
+      - name: Check generated files and notices
+        run: |
+          blood build pack.main --release -o .blood/pack
+          .blood/pack rust .blood/check-generated
+          git diff --no-index --stat blood/generated .blood/check-generated
+          for dir in blood rust; do
+            cmp LICENSE "$dir/LICENSE"
+            cmp NOTICE "$dir/NOTICE"
+          done
+      - name: Test Git subdirectory dependency outside workspace
+        run: |
+          cd "$RUNNER_TEMP"
+          blood new demo
+          cd demo
+          cp "$GITHUB_WORKSPACE/examples/blood/main.blood" main.blood
+          blood pkg add "file://$GITHUB_WORKSPACE/.git" --name=magi --path=blood --rev="$GITHUB_SHA"
+          blood check
+          blood build --release --frozen -o run-demo
+          ./run-demo
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Verify embedded and mapped against references
+        env:
+          BLOOD_THREADS: 4
+          MAGI_TOKENIZER_SOURCE: rust/src:bench/src
+          MAGI_TOKENIZER_BLOOD: blood
+          MAGI_TOKENIZER_BLOOD_EMBEDDED: 1
+          MAGI_TOKENIZER_BLOOD_BASELINE: blood/tokenizer
+          MAGI_TOKENIZER_BLOOD_BASELINE_MAPPED: 1
+        run: |
+          blood build magi_cli.main --release -o blood/tokenizer
+          blood/tokenizer prepare blood/tables
+          for name in o200k_base o200k_harmony cl100k_base r50k_base p50k_base p50k_edit; do
+            embedded=$(printf %s 'Hello, world!' | blood/tokenizer encode-embedded "$name")
+            owned=$(printf %s 'Hello, world!' | blood/tokenizer encode blood/tables "$name")
+            test "$embedded" = "$owned"
+          done
+          cargo run --release --locked --manifest-path bench/Cargo.toml -- verify

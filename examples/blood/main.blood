@@ -1,0 +1,20 @@
+namespace demo
+
+// No file, network, console or process services.
+pub fn main() -> u8 fails { Malformed } {
+    let m = magi.Tokenizer.new()?
+    let ids = m.encode_ordinary("Hello, world!")
+    if ids != [13225, 11, 2375, 0] || m.count_ordinary("Hello, world!") != 4 { return 1 }
+    if m.decode(ids) != .Some("Hello, world!") { return 1 }
+    let encodings: Vec<magi.Encoding> = [.O200kBase, .O200kHarmony, .Cl100kBase,
+        .R50kBase, .P50kBase, .P50kEdit]
+    for encoding in encodings {
+        let tokenizer = magi.Tokenizer.for_encoding(encoding)?
+        let text = "Hello, 世界!"
+        let encoded = tokenizer.encode_ordinary(text)
+        if tokenizer.encoding() != encoding || tokenizer.special_tokens().is_empty() { return 1 }
+        if tokenizer.count_ordinary(text) != encoded.len() { return 1 }
+        if tokenizer.decode(encoded) != .Some(text.clone()) { return 1 }
+    }
+    0
+}

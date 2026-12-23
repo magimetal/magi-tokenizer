@@ -1,5 +1,5 @@
-/target/
-/tools/gen-unicode/target/
+.blood/
+target/
 .DS_Store
 # Private benchmark inputs for MAGI_TOKENIZER_ASSETS; never commit (session transcripts).
 /.bench-assets/

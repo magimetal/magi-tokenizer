@@ -8,6 +8,8 @@ Notable changes to magi-tokenizer. Versions are published on [crates.io](https:/
 
 ### Changed
 
+- The crate now lives in `rust/`. Update local path dependencies to point there.
+  The crate name, Cargo features and library API stay the same.
 - `encode`, `count`, `encode_allowing_special` and `count_allowing_special` resolve the allow-list once per call,
   and `encode`/`count` no longer re-scan it when checking specials. Special-dense `o200k_harmony` text with every
   name allowed: `count` 55.9 → 8.2 ms and `count_allowing_special` 28.2 → 5.0 ms on 1.2 MB.

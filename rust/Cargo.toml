@@ -26,10 +26,6 @@ r50k_base = []
 # adding about 5 MB to programs that call either.
 p50k_base = []
 
-[workspace]
-members = ["bench"]
-exclude = ["tools/gen-unicode"]
-
 [profile.release]
 lto = "fat"
 codegen-units = 1

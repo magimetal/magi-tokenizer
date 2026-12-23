@@ -70,21 +70,28 @@ pub(super) fn compare(encoding: &Encoding, texts: &[String], mode: &str) -> Resu
     let mut columns = String::new();
     if let Some(path) = env::var_os("MAGI_TOKENIZER_BLOOD_BASELINE") {
         let mapped = env::var_os("MAGI_TOKENIZER_BLOOD_BASELINE_MAPPED").is_some();
-        columns.push_str(&run(path.as_ref(), encoding, mode, &input, mib, mapped)?);
+        let command = if mapped { "bench-mapped" } else { "bench" };
+        columns.push_str(&run(path.as_ref(), encoding, mode, &input, mib, command)?);
     }
-    let mapped = env::var_os("MAGI_TOKENIZER_BLOOD_MAPPED").is_some();
+    let command = if env::var_os("MAGI_TOKENIZER_BLOOD_EMBEDDED").is_some() {
+        "bench-embedded"
+    } else if env::var_os("MAGI_TOKENIZER_BLOOD_MAPPED").is_some() {
+        "bench-mapped"
+    } else {
+        "bench"
+    };
     let exe = dir.join("tokenizer");
-    columns.push_str(&run(&exe, encoding, mode, &input, mib, mapped)?);
+    columns.push_str(&run(&exe, encoding, mode, &input, mib, command)?);
     if env::var_os("MAGI_TOKENIZER_BLOOD_BATCH").is_some() && matches!(mode, "ordinary" | "special") {
         if mode == "ordinary" && texts.len() > 1 {
-            columns.push_str(&run(&exe, encoding, "parallel", &input, mib, mapped)?);
+            columns.push_str(&run(&exe, encoding, "parallel", &input, mib, command)?);
         } else {
             columns.push_str("           -           - |");
         }
     }
     if env::var_os("MAGI_TOKENIZER_BLOOD_DOCUMENT").is_some() && matches!(mode, "ordinary" | "special") {
         if mode == "ordinary" && texts.len() == 1 {
-            columns.push_str(&run(&exe, encoding, "document", &input, mib, mapped)?);
+            columns.push_str(&run(&exe, encoding, "document", &input, mib, command)?);
         } else {
             columns.push_str("           -           - |");
         }
@@ -92,9 +99,9 @@ pub(super) fn compare(encoding: &Encoding, texts: &[String], mode: &str) -> Resu
     Ok(columns)
 }
 
-fn run(exe: &std::path::Path, encoding: &Encoding, mode: &str, input: &[u8], mib: f64, mapped: bool) -> Result<String> {
+fn run(exe: &std::path::Path, encoding: &Encoding, mode: &str, input: &[u8], mib: f64, command: &str) -> Result<String> {
     let mut child = Command::new(exe)
-        .arg(if mapped { "bench-mapped" } else { "bench" })
+        .arg(command)
         .arg(exe.with_file_name("tables"))
         .args([encoding.name, mode])
         .stdin(Stdio::piped())

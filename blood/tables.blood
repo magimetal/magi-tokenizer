@@ -164,23 +164,37 @@ priv fn index_short(mut t: Tables, id: u32, b: [u8]) {
     if b.len() == 2 { t.double[b[0].to_u64() * 256 + b[1].to_u64()] = id }
 }
 
-priv fn generate(s: Spec, source: str) -> Vec<u8> fails { Malformed } {
+// Packed data contains only token lengths and bytes in rank order. Build
+// the same lookup tables for embedded use and optional file export.
+priv fn materialize(encoding: Encoding) -> Tables fails { Malformed } {
+    let source = match encoding {
+        .O200kBase | .O200kHarmony => packed_o200k_base()?,
+        .Cl100kBase => packed_cl100k_base()?,
+        .R50kBase => packed_r50k_base()?,
+        .P50kBase | .P50kEdit => packed_p50k_base()?,
+    }
+    let s = spec(encoding)
     let t = Tables.empty(s)
+    t.blob = std.bytes.Bytes.with_capacity(t.data_at + source.len())
+    t.lengths.reserve(s.count + 1)
     t.blob.resize(t.data_at, 0)
     let id: u64 = 0
     let gap = s.name == "p50k_base"
-    for line in std.text.split_views(source, "\n") {
-        if line.is_empty() { continue }
+    let pos: u64 = 0
+    while pos < source.len() {
         if gap && id == 50256 {
+            t.lengths.push(0)
             t.blob.put_u32_le(t.offsets_at + id * 4, (t.blob.len() - t.data_at).to_u32())
             id += 1
         }
-        let space = line.find(" ") ?? 0
-        if space == 0 || (std.num.parse_u64(line[space+1..]) ?? std.u64.MAX) != id || id > s.count {
+        let len = source[pos]
+        pos += 1
+        if len == 0 || len > 128 || pos + len.to_u64() > source.len() || id > s.count {
             fail Malformed { at: id }
         }
-        let b = std.enc.base64_decode_vec(line[..space], .Standard)?
-        if b.is_empty() || b.len() > 128 { fail Malformed { at: id } }
+        let b = source[pos..pos+len.to_u64()]
+        pos += len.to_u64()
+        t.lengths.push(len)
         t.blob.put_u32_le(t.offsets_at + id * 4, (t.blob.len() - t.data_at).to_u32())
         t.blob.push_bytes(b)
         index_short(mut t, id.to_u32(), b)
@@ -214,15 +228,19 @@ priv fn generate(s: Spec, source: str) -> Vec<u8> fails { Malformed } {
     header.push_str("MAGI4")
     write_premerged(t, id, mut header)
     t.blob.copy_from_slice(0, header, 0, VOCAB_AT)
+    Tables { bits: t.bits, pairs_at: t.pairs_at, offsets_at: t.offsets_at, data_at: t.data_at,
+        blob: std.mem.take(mut t.blob), single: std.mem.take(mut t.single),
+        double: std.mem.take(mut t.double), lengths: std.mem.take(mut t.lengths) }
+}
+
+priv fn export_tables(encoding: Encoding) -> Vec<u8> fails { Malformed } {
+    let t = materialize(encoding)?
     // Optional MAGI4 trailer after final token. Existing readers use
     // the offset array and ignore bytes past the last token.
     t.blob.push_str("IDX1")
     for rank in t.single { t.blob.push_u32_le(rank) }
     for rank in t.double { t.blob.push_u32_le(rank) }
-    for i in 0..id {
-        let len = table_bytes(t, i.to_u32()).len()
-        t.blob.push_byte(len.to_u8())
-    }
+    t.blob.push_bytes(t.lengths)
     std.bytes.Bytes.into_vec(std.mem.take(mut t.blob))
 }
 

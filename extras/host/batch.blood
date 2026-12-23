@@ -1,4 +1,4 @@
-namespace magi
+namespace magi_host
 
 // The caller supplies Tasks. Keep each document intact: adjacent documents
 // may have different scanner boundaries even if their concatenation is valid.
@@ -7,13 +7,13 @@ priv fn tile_size(n: u64) -> u64 needs { std.tasks.Tasks } {
 }
 
 /// One independent token list per input, in input order.
-pub fn Tokenizer.encode_ordinary_batch(m: Tokenizer, texts: [str]) -> Vec<Vec<u32>> needs { std.tasks.Tasks } {
+pub fn encode_ordinary_batch(m: magi.Tokenizer, texts: [str]) -> Vec<Vec<u32>> needs { std.tasks.Tasks } {
     if texts.is_empty() { return [] }
     std.tasks.par_map_dynamic(texts, tile_size(texts.len())) { text => m.encode_ordinary(text) }
 }
 
 /// One count per input without allocating token lists.
-pub fn Tokenizer.count_ordinary_batch(m: Tokenizer, texts: [str]) -> Vec<u64> needs { std.tasks.Tasks } {
+pub fn count_ordinary_batch(m: magi.Tokenizer, texts: [str]) -> Vec<u64> needs { std.tasks.Tasks } {
     if texts.is_empty() { return [] }
     std.tasks.par_map_dynamic(texts, tile_size(texts.len())) { text => m.count_ordinary(text) }
 }

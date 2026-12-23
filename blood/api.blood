@@ -44,22 +44,33 @@ priv fn special_tokens(e: Encoding) -> Vec<SpecialToken> {
     tokens
 }
 
-/// Load trusted output of prepare once. All tokenization operations are pure.
-pub fn Tokenizer.open(dir: str, encoding: Encoding) -> Tokenizer needs { std.sys.Fs } fails { std.sys.IoError, Malformed } {
-    let s = spec(encoding)
-    let name = s.name
-    let tables = load_tables(encoding, std.sys.Fs.read("$dir/$name.bin")?)?
-    Tokenizer { tables, scanner: open_scanner(dir, encoding)?, special_tokens: special_tokens(encoding), encoding }
+/// Default o200k_base tokenizer. Build once and reuse for successive calls.
+pub fn Tokenizer.new() -> Tokenizer fails { Malformed } {
+    Tokenizer.for_encoding(.O200kBase)?
+}
+
+/// Initialize from packaged data. No filesystem or network access.
+pub fn Tokenizer.for_encoding(encoding: Encoding) -> Tokenizer fails { Malformed } {
+    let tables = materialize(encoding)?
+    let scanner = make_scanner(encoding, packed_unicode()?)?
+    Tokenizer { tables, scanner, special_tokens: special_tokens(encoding), encoding }
+}
+
+/// Own a snapshot of trusted prepared tables. Input must match the encoding.
+pub fn Tokenizer.from_snapshot(encoding: Encoding, move bytes: Vec<u8>, move classes: Vec<u8>) -> Tokenizer fails { Malformed } {
+    let tables = load_tables(encoding, move bytes)?
+    let scanner = make_scanner(encoding, move classes)?
+    Tokenizer { tables, scanner, special_tokens: special_tokens(encoding), encoding }
 }
 
 /// Borrow a trusted, immutable prepared vocabulary. Caller retains storage.
-pub fn Tokenizer.from_vocabulary(dir: str, encoding: Encoding, bytes: [u8]) -> Tokenizer needs { std.sys.Fs } fails { std.sys.IoError, Malformed } {
+pub fn Tokenizer.from_vocabulary(encoding: Encoding, bytes: [u8], move classes: Vec<u8>) -> Tokenizer fails { Malformed } {
     let tables = borrowed_tables(encoding, bytes)?
-    Tokenizer { tables, scanner: open_scanner(dir, encoding)?, special_tokens: special_tokens(encoding), encoding }
+    let scanner = make_scanner(encoding, move classes)?
+    Tokenizer { tables, scanner, special_tokens: special_tokens(encoding), encoding }
 }
 
-priv fn open_scanner(dir: str, encoding: Encoding) -> Scanner needs { std.sys.Fs } fails { std.sys.IoError, Malformed } {
-    let classes = std.sys.Fs.read("$dir/unicode.bin")?
+priv fn make_scanner(encoding: Encoding, move classes: Vec<u8>) -> Scanner fails { Malformed } {
     if classes.len() != 40320 { fail Malformed { at: classes.len() } }
     let pattern: Pattern = match encoding {
         .O200kBase | .O200kHarmony => .O,
@@ -68,6 +79,10 @@ priv fn open_scanner(dir: str, encoding: Encoding) -> Scanner needs { std.sys.Fs
     }
     Scanner { pattern, classes }
 }
+
+pub fn Tokenizer.encoding(m: Tokenizer) -> Encoding { m.encoding }
+
+pub fn Tokenizer.special_tokens(m: Tokenizer) -> [SpecialToken] { m.special_tokens[..] }
 
 pub fn Tokenizer.pieces(m: Tokenizer, text: str) -> Pieces {
     Pieces { scanner: m.scanner, text, pos: 0 }
@@ -208,4 +223,16 @@ pub fn Tokenizer.encode_with_special_tokens(m: Tokenizer, text: str) -> Vec<u32>
 pub fn Tokenizer.count_with_special_tokens(m: Tokenizer, text: str) -> u64 {
     let sink: Vec<u32> = []
     split(m, text, [], true, false, mut sink, false).ok() ?? 0
+}
+
+/// Export precomputed tables for optional mapped or snapshot loading.
+pub fn Encoding.vocabulary_bytes(e: Encoding) -> Vec<u8> fails { Malformed } { export_tables(e)? }
+
+pub fn unicode_bytes() -> Vec<u8> fails { Malformed } { packed_unicode()? }
+
+pub fn Encoding.vocabulary_name(e: Encoding) -> str { spec(e).name }
+
+/// Unstable benchmark hook. Only validated UTF-8 reaches the scanner.
+pub fn Harness.run(mut h: Harness, m: Tokenizer, text: str, mut out: Vec<u32>, emit: bool) -> u64 {
+    ordinary(m, text, mut out, emit, mut h)
 }

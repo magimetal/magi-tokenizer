@@ -9,6 +9,10 @@ on:
 env:
   CARGO_TERM_COLOR: always
 
+defaults:
+  run:
+    working-directory: rust
+
 jobs:
   toolchains:
     name: build (Rust ${{ matrix.rust }})
@@ -27,6 +31,8 @@ jobs:
       - run: cargo build -p magi-tokenizer --features r50k_base
       - run: cargo build -p magi-tokenizer --features p50k_base
       - run: cargo build -p magi-tokenizer --features harness
+      - run: cargo run --release --locked --manifest-path examples/rust/Cargo.toml
+        working-directory: .
 
   clippy:
     name: clippy (${{ matrix.os }})
@@ -42,6 +48,8 @@ jobs:
         with:
           components: clippy
       - run: cargo clippy --release --workspace -- -D warnings
+      - run: cargo clippy --release --locked --manifest-path bench/Cargo.toml -- -D warnings
+        working-directory: .
 
   build-i686:
     name: build (i686 Linux, 32-bit)

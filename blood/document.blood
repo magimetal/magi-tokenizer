@@ -22,11 +22,11 @@ priv fn document_cut(m: Tokenizer, text: str, target: u64, limit: u64) -> Option
 }
 
 @derive(Copy)
-priv struct Span { start: u64, end: u64 }
+pub struct Span { start: u64, end: u64 }
 
 // Bounded searches keep separator-free text cheap. A missed cut coalesces
 // adjacent spans; an empty plan means use the normal serial implementation.
-priv fn document_spans(m: Tokenizer, text: str, width: u64) -> Vec<Span> {
+pub fn Tokenizer.document_spans(m: Tokenizer, text: str, width: u64) -> Vec<Span> {
     let spans: Vec<Span> = []
     let parts = std.num.min(width, text.len() / 32768)
     if parts < 2 { return spans }
@@ -41,26 +41,4 @@ priv fn document_spans(m: Tokenizer, text: str, width: u64) -> Vec<Span> {
     }
     if start != 0 { spans.push(Span { start, end: text.len() }) }
     spans
-}
-
-/// Encode one document in scanner-safe spans. Preserve serial token order.
-pub fn Tokenizer.encode_ordinary_parallel(m: Tokenizer, text: str) -> Vec<u32> needs { std.tasks.Tasks } {
-    let spans = document_spans(m, text, std.tasks.Tasks.width())
-    if spans.is_empty() { return m.encode_ordinary(text) }
-    let chunks = std.tasks.par_map(spans) { span => m.encode_ordinary(text[span.start..span.end]) }
-    let total: u64 = 0
-    for ids in chunks { total += ids.len() }
-    let out: Vec<u32> = Vec.with_capacity(total)
-    for ids in chunks { out.append_copy(ids) }
-    out
-}
-
-/// Count one document without materializing a list of token IDs.
-pub fn Tokenizer.count_ordinary_parallel(m: Tokenizer, text: str) -> u64 needs { std.tasks.Tasks } {
-    let spans = document_spans(m, text, std.tasks.Tasks.width())
-    if spans.is_empty() { return m.count_ordinary(text) }
-    let counts = std.tasks.par_map(spans) { span => m.count_ordinary(text[span.start..span.end]) }
-    let total: u64 = 0
-    for count in counts { total += count }
-    total
 }

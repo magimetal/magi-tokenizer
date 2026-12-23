@@ -92,7 +92,7 @@ fn main() {
         &mut blocks.iter().flat_map(|b| b.iter().map(|&v| v as usize)),
         blocks.len() * 256,
     );
-    let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/unicode_classes.rs");
+    let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rust/src/unicode_classes.rs");
     fs::write(&target, out).unwrap();
     println!("wrote {} ({} unique blocks)", target.display(), blocks.len());
 }

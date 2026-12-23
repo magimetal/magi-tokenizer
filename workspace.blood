@@ -1,0 +1,4 @@
+Workspace {
+    toolchain: "0.0.19"
+    members: ["blood", "extras/host", "tools/cli", "tools/gen-blood", "examples/blood"]
+}

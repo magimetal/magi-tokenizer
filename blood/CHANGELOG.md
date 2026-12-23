@@ -1,0 +1,15 @@
+# Blood changelog
+
+## Unreleased
+
+- Install the native `magi` library from the `blood/` Git subdirectory.
+- `Tokenizer.new()?` selects o200k_base. `Tokenizer.for_encoding(encoding)?`
+  supports all six encodings without services or external files.
+- The CLI now builds separately as `magi_cli.main`. To export optional
+  MAGI4 tables, use `tokenizer prepare TABLES` instead of `prepare ROOT TABLES`.
+- File loading and parallel calls moved to the optional workspace package
+  `magi_host`. Replace `Tokenizer.open` with `magi_host.open` and the directory
+  form of `Tokenizer.from_vocabulary` with `magi_host.from_vocabulary`.
+  Pass the tokenizer first to parallel and batch functions.
+- For in-memory data use `Tokenizer.from_snapshot` (owned) or
+  `Tokenizer.from_vocabulary` (borrowed). Both take Unicode bytes directly.

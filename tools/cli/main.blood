@@ -1,21 +1,21 @@
-namespace magi
+namespace magi_cli
 
 @derive(Copy, Eq)
 priv enum Work { Ordinary, Special, Batch, Document }
 
 // One length-prefixed request per workload. Validate every token and count
 // before timing. Neither host I/O nor setup runs inside a sample.
-priv fn batch(m: Tokenizer, texts: Vec<str>, work: Work, encode: bool) -> u64 needs { std.tasks.Tasks } {
+priv fn batch(m: magi.Tokenizer, texts: Vec<str>, work: Work, encode: bool) -> u64 needs { std.tasks.Tasks } {
     let total: u64 = 0
     if work == .Document {
-        if encode { return m.encode_ordinary_parallel(texts[0]).len() }
-        return m.count_ordinary_parallel(texts[0])
+        if encode { return magi_host.encode_ordinary_parallel(m, texts[0]).len() }
+        return magi_host.count_ordinary_parallel(m, texts[0])
     }
     if work == .Batch {
         if encode {
-            for ids in m.encode_ordinary_batch(texts) { total += ids.len() }
+            for ids in magi_host.encode_ordinary_batch(m, texts) { total += ids.len() }
         } else {
-            for count in m.count_ordinary_batch(texts) { total += count }
+            for count in magi_host.count_ordinary_batch(m, texts) { total += count }
         }
         return total
     }
@@ -29,7 +29,7 @@ priv fn batch(m: Tokenizer, texts: Vec<str>, work: Work, encode: bool) -> u64 ne
     total
 }
 
-priv fn measure(m: Tokenizer, texts: Vec<str>, work: Work, encode: bool, expected: u64) -> u64 needs { std.sys.Clock, std.tasks.Tasks } fails { Malformed } {
+priv fn measure(m: magi.Tokenizer, texts: Vec<str>, work: Work, encode: bool, expected: u64) -> u64 needs { std.sys.Clock, std.tasks.Tasks } fails { Malformed } {
     let start = std.sys.Clock.now()
     let runs: u64 = 0
     while std.sys.Clock.now() - start < 150000000 {
@@ -53,7 +53,7 @@ priv fn verify_ids(mut r: std.bytes.Reader, ids: Vec<u32>, count: u64, index: u6
     }
 }
 
-priv fn verify_special(m: Tokenizer, mut r: std.bytes.Reader) fails { Malformed } {
+priv fn verify_special(m: magi.Tokenizer, mut r: std.bytes.Reader) fails { Malformed } {
     let text = read_text(mut r)?
     let .Some(n) = r.u64_le() else { fail Malformed { at: r.pos() } }
     for i in 0..n {
@@ -76,14 +76,14 @@ priv fn verify_special(m: Tokenizer, mut r: std.bytes.Reader) fails { Malformed 
     }
 }
 
-priv fn benchmark(m: Tokenizer, input: [u8], mode: str) needs { std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { Malformed, std.sys.IoError } {
+priv fn benchmark(m: magi.Tokenizer, input: [u8], mode: str) needs { std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { Malformed, std.sys.IoError } {
     let r = std.bytes.Reader.new(input)
     let special = mode == "special" || mode == "verify-special"
     let fallback = mode == "fallback" || mode == "verify-fallback"
     let texts: Vec<str> = []
     let .Some(n) = r.u64_le() else { fail Malformed { at: 0 } }
     let total: u64 = 0
-    let h = Harness { fail_after_stitches: .Some(0) }
+    let h = magi.Harness { fail_after_stitches: .Some(0) }
     if mode == "document" && n != 1 { fail Malformed { at: n } }
     for i in 0..n {
         let text = read_text(mut r)?
@@ -93,17 +93,17 @@ priv fn benchmark(m: Tokenizer, input: [u8], mode: str) needs { std.sys.Clock, s
             ids = m.encode_with_special_tokens(text)
             count = m.count_with_special_tokens(text)
         } else if mode == "document" {
-            ids = m.encode_ordinary_parallel(text)
-            count = m.count_ordinary_parallel(text)
+            ids = magi_host.encode_ordinary_parallel(m, text)
+            count = magi_host.count_ordinary_parallel(m, text)
         } else if fallback {
-            let _n = ordinary(m, text, mut ids, true, mut h)
+            let _n = h.run(m, text, mut ids, true)
             let sink: Vec<u32> = []
-            count = ordinary(m, text, mut sink, false, mut h)
+            count = h.run(m, text, mut sink, false)
         } else {
             ids = m.encode_ordinary(text)
             count = m.count_ordinary(text)
             if mode == "verify" && n == 1 {
-                if ids != m.encode_ordinary_parallel(text) || count != m.count_ordinary_parallel(text) {
+                if ids != magi_host.encode_ordinary_parallel(m, text) || count != magi_host.count_ordinary_parallel(m, text) {
                     fail Malformed { at: i }
                 }
             }
@@ -125,8 +125,8 @@ priv fn benchmark(m: Tokenizer, input: [u8], mode: str) needs { std.sys.Clock, s
     if r.remaining() != 0 { fail Malformed { at: r.pos() } }
     if mode == "check" || mode == "fallback" { return }
     if mode == "parallel" || (mode == "verify" && n > 1) {
-        let ids = m.encode_ordinary_batch(texts)
-        let sizes = m.count_ordinary_batch(texts)
+        let ids = magi_host.encode_ordinary_batch(m, texts)
+        let sizes = magi_host.count_ordinary_batch(m, texts)
         if ids.len() != n || sizes.len() != n { fail Malformed { at: n } }
         for i in 0..n {
             if ids[i] != m.encode_ordinary(texts[i]) || sizes[i] != ids[i].len() {
@@ -159,7 +159,7 @@ priv fn benchmark(m: Tokenizer, input: [u8], mode: str) needs { std.sys.Clock, s
     std.sys.Stdio.write_out("${counts[2]} ${encodes[2]}\n")?
 }
 
-priv fn first_count(m: Tokenizer, start: u64) needs { std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn first_count(m: magi.Tokenizer, start: u64) needs { std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     let count = m.count_ordinary("Hello, world! This is the first call after process start.")
     let ns = std.sys.Clock.now() - start
     std.sys.Stdio.write_out("blood: first count $count tokens in $ns ns\n")?
@@ -168,19 +168,22 @@ priv fn first_count(m: Tokenizer, start: u64) needs { std.sys.Clock, std.sys.Std
 pub fn main() -> u8 fails { std.sys.IoError, Malformed, std.os.Errno } {
     provide { std.sys.Host } {
         let args = std.os.args()
-        if args.len() == 3 && args[0] == "prepare" {
-            prepare(args[1], args[2])?
+        if args.len() == 2 && args[0] == "prepare" {
+            magi_host.export_all(args[1])?
+        } else if args.len() == 1 && args[0] == "startup-embedded" {
+            let start = std.sys.Clock.now()
+            let m = magi.Tokenizer.new()?
+            first_count(m, start)?
         } else if (args.len() == 2 && args[0] == "startup-mapped") ||
                   (args.len() == 4 && args[0] == "bench-mapped") ||
                   (args.len() == 3 && args[0] == "encode-mapped") {
             let dir = args[1]
             let start = std.sys.Clock.now()
-            let encoding: Encoding = if args.len() == 2 { .O200kBase } else { Encoding.parse(args[2])? }
-            let s = spec(encoding)
-            let name = s.name
+            let encoding: magi.Encoding = if args.len() == 2 { .O200kBase } else { magi.Encoding.parse(args[2])? }
+            let name = encoding.vocabulary_name()
             let file = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str("$dir/$name.bin"))?
             defer std.ReadMap.close(move file)?
-            let m = Tokenizer.from_vocabulary(dir, encoding, file.view_of())?
+            let m = magi_host.from_vocabulary(dir, encoding, file.view_of())?
             if args[0] == "startup-mapped" {
                 first_count(m, start)?
             } else if args[0] == "encode-mapped" {
@@ -191,23 +194,29 @@ pub fn main() -> u8 fails { std.sys.IoError, Malformed, std.os.Errno } {
             }
         } else if args.len() == 2 && args[0] == "startup" {
             let start = std.sys.Clock.now()
-            let m = Tokenizer.open(args[1], .O200kBase)?
+            let m = magi_host.open(args[1], .O200kBase)?
             first_count(m, start)?
         } else if args.len() == 5 && args[0] == "memory" {
-            let m = Tokenizer.open(args[1], .O200kBase)?
+            let m = magi_host.open(args[1], .O200kBase)?
             let mib = std.num.parse_u64(args[2]) ?? std.u64.MAX
             if mib > std.u64.MAX >> 20 || (args[3] != "count" && args[3] != "encode") ||
                 (args[4] != "window" && args[4] != "fallback") { return 2 }
             memory(m, mib, args[3] == "encode", args[4] == "fallback")?
+        } else if args.len() == 4 && args[0] == "bench-embedded" {
+            let m = magi.Tokenizer.for_encoding(magi.Encoding.parse(args[2])?)?
+            let input = std.sys.Stdio.read_all_bytes(std.u64.MAX)?
+            provide { std.tasks.PoolTasks } { benchmark(m, input, args[3])? }
+        } else if args.len() == 2 && args[0] == "encode-embedded" {
+            encode_stdin(magi.Tokenizer.for_encoding(magi.Encoding.parse(args[1])?)?)?
         } else if args.len() == 4 && args[0] == "bench" {
-            let m = Tokenizer.open(args[1], Encoding.parse(args[2])?)?
+            let m = magi_host.open(args[1], magi.Encoding.parse(args[2])?)?
             let input = std.sys.Stdio.read_all_bytes(std.u64.MAX)?
             provide { std.tasks.PoolTasks } { benchmark(m, input, args[3])? }
         } else if args.len() == 3 && args[0] == "encode" {
-            let m = Tokenizer.open(args[1], Encoding.parse(args[2])?)?
+            let m = magi_host.open(args[1], magi.Encoding.parse(args[2])?)?
             encode_stdin(m)?
         } else {
-            std.sys.Stdio.eprintln("usage: tokenizer prepare ROOT TABLES | encode[-mapped] TABLES ENCODING | startup[-mapped] TABLES | memory TABLES MiB count|encode window|fallback | bench[-mapped] TABLES ENCODING MODE")
+            std.sys.Stdio.eprintln("usage: tokenizer prepare TABLES | encode-embedded ENCODING | startup-embedded | encode[-mapped] TABLES ENCODING | startup[-mapped] TABLES | memory TABLES MiB count|encode window|fallback | bench[-mapped|-embedded] TABLES ENCODING MODE")
             return 2
         }
         0
@@ -216,7 +225,7 @@ pub fn main() -> u8 fails { std.sys.IoError, Malformed, std.os.Errno } {
 
 // Same seed and two-letter workload as bench/src/main.rs.
 @overflow(wrap)
-priv fn memory(m: Tokenizer, mib: u64, emit: bool, fallback: bool) needs { std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn memory(m: magi.Tokenizer, mib: u64, emit: bool, fallback: bool) needs { std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, Malformed } {
     let state: u64 = 0x123456789abcdef1
     let b = std.bytes.Bytes.with_capacity(mib << 20)
     for i in 0..(mib << 20) {
@@ -225,17 +234,18 @@ priv fn memory(m: Tokenizer, mib: u64, emit: bool, fallback: bool) needs { std.s
         state ^= state << 17
         b.push_byte(if (state & 1) == 0 { 'a' } else { 'b' })
     }
-    let h = Harness {}
+    let text = Vec.into_str(std.bytes.Bytes.into_vec(move b))?
+    let h = magi.Harness {}
     if fallback { h.fail_after_stitches = .Some(0) }
     let start = std.sys.Clock.now()
-    let out: Vec<u32> = Vec.with_capacity(if emit { b.len() / 3 + 4 } else { 0 })
-    let count = ordinary(m, b, mut out, emit, mut h)
+    let out: Vec<u32> = Vec.with_capacity(if emit { text.len() / 3 + 4 } else { 0 })
+    let count = h.run(m, text, mut out, emit)
     let ns = std.sys.Clock.now() - start
     let failures = h.fallback_pieces
     std.sys.Stdio.write_out("$mib MiB, $count tokens, $failures fallbacks, $ns ns\n")?
 }
 
-priv fn encode_stdin(m: Tokenizer) needs { std.sys.Stdio } fails { std.sys.IoError, Malformed } {
+priv fn encode_stdin(m: magi.Tokenizer) needs { std.sys.Stdio } fails { std.sys.IoError, Malformed } {
     let text = std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?
     let ids = m.encode_ordinary(text)
     std.sys.Stdio.write_out(std.json.encode(ids))?

@@ -1,0 +1,6 @@
+Package {
+    name: "demo"
+    entry: "demo.main"
+    caps: []
+    deps: [Dep { name: "magi" }]
+}

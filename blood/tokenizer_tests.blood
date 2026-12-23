@@ -1,471 +1,377 @@
 namespace magi
 
 test "append, count and invalid bytes" {
-    provide { std.sys.Host } {
-        let m = Tokenizer.open("tables", .O200kBase)?
-        let ids: Vec<u32> = [42]
-        m.encode_ordinary_into("", mut ids)
-        m.encode_ordinary_into("Hello, world!", mut ids)
-        assert ids == [42, 13225, 11, 2375, 0]
-        assert m.count_ordinary("Hello, world!") == 4
-        assert m.decode([]) == .Some("")
-        assert m.decode_bytes([199998]).is_none()
-        assert m.token_bytes(0xffffffff).is_none()
-        let bad: Vec<u32> = [m.tables.single[255]]
-        assert m.decode_bytes(bad) == .Some([255])
-        assert m.decode(bad).is_none()
-    }
+    let m = Tokenizer.new()?
+    let ids: Vec<u32> = [42]
+    m.encode_ordinary_into("", mut ids)
+    m.encode_ordinary_into("Hello, world!", mut ids)
+    assert ids == [42, 13225, 11, 2375, 0]
+    assert m.count_ordinary("Hello, world!") == 4
+    assert m.decode([]) == .Some("")
+    assert m.decode_bytes([199998]).is_none()
+    assert m.token_bytes(0xffffffff).is_none()
+    let bad: Vec<u32> = [m.tables.single[255]]
+    assert m.decode_bytes(bad) == .Some([255])
+    assert m.decode(bad).is_none()
 }
 
 test "strict offset and unknown names" {
-    provide { std.sys.Host } {
-        let m = Tokenizer.open("tables", .Cl100kBase)?
-        let text = "😀<|fim_prefix|><|endoftext|>"
-        let allowed = ["<|unknown|>", "<|fim_prefix|>", "<|fim_prefix|>"]
-        let .Err(err) = m.encode(text, allowed) else { assert false; return }
-        assert err.position == 18 && err.token == "<|endoftext|>"
-        let .Err(other) = m.count(text, allowed) else { assert false; return }
-        assert other.position == err.position
-        assert m.encode_allowing_special("<|endoftext|>", allowed) == m.encode_ordinary("<|endoftext|>")
-        assert m.encode_with_special_tokens("<|endoftext|>") == [100257]
-    }
+    let m = Tokenizer.for_encoding(.Cl100kBase)?
+    let text = "😀<|fim_prefix|><|endoftext|>"
+    let allowed = ["<|unknown|>", "<|fim_prefix|>", "<|fim_prefix|>"]
+    let .Err(err) = m.encode(text, allowed) else { assert false; return }
+    assert err.position == 18 && err.token == "<|endoftext|>"
+    let .Err(other) = m.count(text, allowed) else { assert false; return }
+    assert other.position == err.position
+    assert m.encode_allowing_special("<|endoftext|>", allowed) == m.encode_ordinary("<|endoftext|>")
+    assert m.encode_with_special_tokens("<|endoftext|>") == [100257]
 }
 
 test "all special token spellings and gaps" {
-    provide { std.sys.Host } {
-        let encodings: Vec<Encoding> = [.O200kBase, .O200kHarmony, .Cl100kBase, .R50kBase, .P50kBase, .P50kEdit]
-        for e in encodings {
-            let m = Tokenizer.open("tables", e)?
-            let last: u32 = 0
-            for token in m.special_tokens {
-                assert token.id > last
-                assert m.encode_with_special_tokens(token.text) == [token.id]
-                assert m.decode([token.id]) == .Some(token.text.clone())
-                last = token.id
-            }
-            if e == .P50kBase || e == .P50kEdit {
-                assert m.decode([50256]) == .Some("<|endoftext|>")
-                assert m.decode([50280]).is_some()
-            }
+    let encodings: Vec<Encoding> = [.O200kBase, .O200kHarmony, .Cl100kBase, .R50kBase, .P50kBase, .P50kEdit]
+    for e in encodings {
+        let m = Tokenizer.for_encoding(e)?
+        let last: u32 = 0
+        for token in m.special_tokens {
+            assert token.id > last
+            assert m.encode_with_special_tokens(token.text) == [token.id]
+            assert m.decode([token.id]) == .Some(token.text.clone())
+            last = token.id
+        }
+        if e == .P50kBase || e == .P50kEdit {
+            assert m.decode([50256]) == .Some("<|endoftext|>")
+            assert m.decode([50280]).is_some()
         }
     }
 }
 
 test "rollback after committing batches preserves earlier tokens" {
-    provide { std.sys.Host } {
-        let m = Tokenizer.open("tables", .O200kBase)?
-        let text = "first! "
-        for i in 0..5000 { text.push("abcxyqz") }
-        let expected = m.encode_ordinary(text)
-        let h = Harness { fail_after_stitches: .Some(200) }
-        let out: Vec<u32> = [17]
-        let n = ordinary(m, text, mut out, true, mut h)
-        assert h.fallback_pieces == 1
-        assert n == expected.len() && out.len() == n + 1 && out[0] == 17
-        for j in 0..n { assert out[j+1] == expected[j] }
-        let sink: Vec<u32> = []
-        assert ordinary(m, text, mut sink, false, mut h) == n
-        assert sink.is_empty() && h.fallback_pieces == 2
-    }
+    let m = Tokenizer.for_encoding(.O200kBase)?
+    let text = "first! "
+    for i in 0..5000 { text.push("abcxyqz") }
+    let expected = m.encode_ordinary(text)
+    let h = Harness { fail_after_stitches: .Some(200) }
+    let out: Vec<u32> = [17]
+    let n = ordinary(m, text, mut out, true, mut h)
+    assert h.fallback_pieces == 1
+    assert n == expected.len() && out.len() == n + 1 && out[0] == 17
+    for j in 0..n { assert out[j+1] == expected[j] }
+    let sink: Vec<u32> = []
+    assert ordinary(m, text, mut sink, false, mut h) == n
+    assert sink.is_empty() && h.fallback_pieces == 2
 }
 
 test "reused windows reset offsets and retain only current piece counts" {
-    provide { std.sys.Host } {
-        let m = Tokenizer.open("tables", .O200kBase)?
-        let scratch = WindowScratch {}
-        let ids: Vec<u32> = [123, 456]
-        let want: Vec<u32> = [123, 456]
-        let sink: Vec<u32> = [17]
-        for text in [std.text.repeat("aabbab", 4000), std.text.repeat("z", 129),
-            std.text.repeat("你好", 73), std.text.repeat("aabbab", 34)] {
-            let n = whole(m.tables, text, mut want, true)
-            assert merge_windows(m.tables, text, mut ids, true, Harness {}, mut scratch) == .Some(n)
-            assert ids == want
-            assert merge_windows(m.tables, text, mut sink, false, Harness {}, mut scratch) == .Some(n)
-            assert sink == [17]
-        }
+    let m = Tokenizer.for_encoding(.O200kBase)?
+    let scratch = WindowScratch {}
+    let ids: Vec<u32> = [123, 456]
+    let want: Vec<u32> = [123, 456]
+    let sink: Vec<u32> = [17]
+    for text in [std.text.repeat("aabbab", 4000), std.text.repeat("z", 129),
+        std.text.repeat("你好", 73), std.text.repeat("aabbab", 34)] {
+        let n = whole(m.tables, text, mut want, true)
+        assert merge_windows(m.tables, text, mut ids, true, Harness {}, mut scratch) == .Some(n)
+        assert ids == want
+        assert merge_windows(m.tables, text, mut sink, false, Harness {}, mut scratch) == .Some(n)
+        assert sink == [17]
     }
 }
 
 test "fallback keeps high token bits, 128-byte links and leftmost ties" {
-    provide { std.sys.Host } {
-        let m = Tokenizer.open("tables", .O200kBase)?
-        let t = m.tables
-        let spaces = std.text.repeat(" ", 128)
-        let space_id = table_lookup(t, spaces)
-        assert space_id != NONE
-        for id in [65535u32, 65536, 131071, 131072, 199997] {
-            let b = table_bytes(t, id)
-            let ids: Vec<u32> = []
-            assert whole(t, b, mut ids, true) == 1
-            assert ids == [id]
-        }
+    let m = Tokenizer.for_encoding(.O200kBase)?
+    let t = m.tables
+    let spaces = std.text.repeat(" ", 128)
+    let space_id = table_lookup(t, spaces)
+    assert space_id != NONE
+    for id in [65535u32, 65536, 131071, 131072, 199997] {
+        let b = table_bytes(t, id)
         let ids: Vec<u32> = []
-        let text = std.text.repeat(" ", 385)
-        assert whole(t, text, mut ids, true) == 4
-        assert ids == [space_id, space_id, space_id, t.single[32]]
+        assert whole(t, b, mut ids, true) == 1
+        assert ids == [id]
     }
+    let ids: Vec<u32> = []
+    let text = std.text.repeat(" ", 385)
+    assert whole(t, text, mut ids, true) == 4
+    assert ids == [space_id, space_id, space_id, t.single[32]]
 }
 
 test "periodic cache hits keep absolute positions without fallback" {
-    provide { std.sys.Host } {
-        let m = Tokenizer.open("tables", .O200kBase)?
-        let text = std.text.repeat("a", 30000)
-        // Non-empty hook disables bulk repetition; exercise the window cache itself.
-        let h = Harness { fail_after_stitches: .Some(std.u64.MAX) }
-        let ids: Vec<u32> = []
-        let n = ordinary(m, text, mut ids, true, mut h)
-        assert h.fallback_pieces == 0
-        assert n == ids.len()
-        assert m.decode(ids) == .Some(text.clone())
-    }
+    let m = Tokenizer.for_encoding(.O200kBase)?
+    let text = std.text.repeat("a", 30000)
+    // Non-empty hook disables bulk repetition; exercise the window cache itself.
+    let h = Harness { fail_after_stitches: .Some(std.u64.MAX) }
+    let ids: Vec<u32> = []
+    let n = ordinary(m, text, mut ids, true, mut h)
+    assert h.fallback_pieces == 0
+    assert n == ids.len()
+    assert m.decode(ids) == .Some(text.clone())
 }
 
 test "Unicode premerge and window boundaries match byte-only tournament" {
-    provide { std.sys.Host } {
-        let m = Tokenizer.open("tables", .O200kBase)?
-        let text = std.text.repeat("你好世界語😀한글é中", 150)
-        let bytes: [u8] = text
-        for offset in 0..12 {
-            let got: Vec<u32> = []
-            let expected: Vec<u32> = []
-            let h = Harness {}
-            let n = windows(m.tables, bytes[offset..], mut got, true, h)
-            assert n == .Some(whole(m.tables, bytes[offset..], mut expected, true))
-            assert got == expected
-        }
+    let m = Tokenizer.for_encoding(.O200kBase)?
+    let text = std.text.repeat("你好世界語😀한글é中", 150)
+    let bytes: [u8] = text
+    for offset in 0..12 {
+        let got: Vec<u32> = []
+        let expected: Vec<u32> = []
+        let h = Harness {}
+        let n = windows(m.tables, bytes[offset..], mut got, true, h)
+        assert n == .Some(whole(m.tables, bytes[offset..], mut expected, true))
+        assert got == expected
     }
 }
 
 test "packed probes recover every ordinary token including embedded zeros" {
-    provide { std.sys.Host } {
-        let encodings: Vec<Encoding> = [.O200kBase, .Cl100kBase, .R50kBase, .P50kBase]
-        for e in encodings {
-            let m = Tokenizer.open("tables", e)?
-            let count: u64 = 0
-            for i in 0..m.tables.lengths.len() {
-                let id = i.to_u32()
-                let b = table_bytes(m.tables, id)
-                assert b.len() == m.tables.lengths[i].to_u64()
-                if b.len() == 0 {
-                    assert e == .P50kBase && i == 50256
-                    continue
-                }
-                assert table_lookup(m.tables, b) == id
-                count += 1
+    let encodings: Vec<Encoding> = [.O200kBase, .Cl100kBase, .R50kBase, .P50kBase]
+    for e in encodings {
+        let m = Tokenizer.for_encoding(e)?
+        let count: u64 = 0
+        for i in 0..m.tables.lengths.len() {
+            let id = i.to_u32()
+            let b = table_bytes(m.tables, id)
+            assert b.len() == m.tables.lengths[i].to_u64()
+            if b.len() == 0 {
+                assert e == .P50kBase && i == 50256
+                continue
             }
-            assert count == e.ordinary_token_count()
-            assert table_lookup(m.tables, [0, 0, 0]) == NONE
+            assert table_lookup(m.tables, b) == id
+            count += 1
         }
+        assert count == e.ordinary_token_count()
+        assert table_lookup(m.tables, [0, 0, 0]) == NONE
     }
 }
 
 test "SIMD priorities agree with byte tournament at every length" {
-    provide { std.sys.Host } {
-        let m = Tokenizer.open("tables", .O200kBase)?
-        let samples = [std.text.repeat("a", 128), std.text.repeat("abccba", 22),
-            std.text.repeat("你Éなん語한🔥", 10), std.text.repeat("123…()\r\nabc ", 12)]
-        for text in samples {
-            let bytes: [u8] = text
-            for size in 2..=128 {
-                let b = bytes[..size]
-                let want: Vec<u32> = []
-                let got: Vec<u32> = []
-                let n = whole(m.tables, b, mut want, true)
-                assert linked(m.tables, b, mut got, true) == n
-                assert got == want
-                assert linked(m.tables, b, mut got, false) == n
-                assert got == want
-            }
+    let m = Tokenizer.for_encoding(.O200kBase)?
+    let samples = [std.text.repeat("a", 128), std.text.repeat("abccba", 22),
+        std.text.repeat("你Éなん語한🔥", 10), std.text.repeat("123…()\r\nabc ", 12)]
+    for text in samples {
+        let bytes: [u8] = text
+        for size in 2..=128 {
+            let b = bytes[..size]
+            let want: Vec<u32> = []
+            let got: Vec<u32> = []
+            let n = whole(m.tables, b, mut want, true)
+            assert linked(m.tables, b, mut got, true) == n
+            assert got == want
+            assert linked(m.tables, b, mut got, false) == n
+            assert got == want
         }
     }
 }
 
 test "SIMD digit groups leave incomplete triples for the Unicode scanner" {
-    provide { std.sys.Host } {
-        let encodings: Vec<Encoding> = [.O200kBase, .O200kHarmony, .Cl100kBase, .R50kBase]
-        for e in encodings {
-            let m = Tokenizer.open("tables", e)?
-            let digits = std.text.repeat("0198273465", 10)
-            for n in 1..=digits.len() {
-                let prefix = digits[..n]
-                let text = "x${prefix}２٣45,012345678901234567890"
-                let expected: Vec<u32> = [91]
-                let bytes: [u8] = text
-                let pos: u64 = 0
-                while pos < bytes.len() {
-                    let end = boundary(m.scanner.pattern, m.scanner.classes, bytes, pos)
-                    let _n = whole(m.tables, bytes[pos..end], mut expected, true)
-                    pos = end
-                }
-                let ids: Vec<u32> = [91]
-                m.encode_ordinary_into(text, mut ids)
-                assert ids == expected
-                assert m.count_ordinary(text) + 1 == ids.len()
+    let encodings: Vec<Encoding> = [.O200kBase, .O200kHarmony, .Cl100kBase, .R50kBase]
+    for e in encodings {
+        let m = Tokenizer.for_encoding(e)?
+        let digits = std.text.repeat("0198273465", 10)
+        for n in 1..=digits.len() {
+            let prefix = digits[..n]
+            let text = "x${prefix}２٣45,012345678901234567890"
+            let expected: Vec<u32> = [91]
+            let bytes: [u8] = text
+            let pos: u64 = 0
+            while pos < bytes.len() {
+                let end = boundary(m.scanner.pattern, m.scanner.classes, bytes, pos)
+                let _n = whole(m.tables, bytes[pos..end], mut expected, true)
+                pos = end
             }
+            let ids: Vec<u32> = [91]
+            m.encode_ordinary_into(text, mut ids)
+            assert ids == expected
+            assert m.count_ordinary(text) + 1 == ids.len()
         }
     }
 }
 
 test "R scanner treats only unprefixed lowercase contractions as one piece" {
-    provide { std.sys.Host } {
-        let encodings: Vec<Encoding> = [.R50kBase, .P50kBase, .P50kEdit]
-        for e in encodings {
-            let m = Tokenizer.open("tables", e)?
-            let text = "I'm 're'S'ſ 你 １２!!  ok "
-            let it = m.pieces(text)
-            for piece in ["I", "'m", " '", "re", "'", "S", "'", "ſ", " 你", " １２", "!!", " ", " ok", " "] {
-                assert it.next() == .Some(piece)
-            }
-            assert it.next().is_none()
-            let ids = m.encode_ordinary(text)
-            assert m.count_ordinary(text) == ids.len()
-            assert m.decode(ids) == .Some(text.clone())
+    let encodings: Vec<Encoding> = [.R50kBase, .P50kBase, .P50kEdit]
+    for e in encodings {
+        let m = Tokenizer.for_encoding(e)?
+        let text = "I'm 're'S'ſ 你 １２!!  ok "
+        let it = m.pieces(text)
+        for piece in ["I", "'m", " '", "re", "'", "S", "'", "ſ", " 你", " １２", "!!", " ", " ok", " "] {
+            assert it.next() == .Some(piece)
         }
+        assert it.next().is_none()
+        let ids = m.encode_ordinary(text)
+        assert m.count_ordinary(text) == ids.len()
+        assert m.decode(ids) == .Some(text.clone())
     }
 }
 
 test "ASCII vector tails preserve Unicode and whitespace backtracking" {
-    provide { std.sys.Host } {
-        let encodings: Vec<Encoding> = [.O200kBase, .Cl100kBase, .R50kBase]
-        for e in encodings {
-            let m = Tokenizer.open("tables", e)?
-            for n in 23..=42 {
-                let prefix = std.text.repeat("a", n)
-                let spaces = std.text.repeat(" ", n)
-                let text = "${prefix}é$spaces!"
-                let it = m.pieces(text)
-                let .Some(first) = it.next() else { assert false; return }
-                assert first.len() == n + 2
-                let .Some(second) = it.next() else { assert false; return }
-                assert second.len() == n - 1
-                let .Some(last) = it.next() else { assert false; return }
-                assert last == " !" && it.next().is_none()
-            }
-        }
-    }
-}
-
-test "parallel batches keep input order and isolation" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        let encodings: Vec<Encoding> = [.O200kBase, .O200kHarmony, .Cl100kBase, .R50kBase, .P50kBase, .P50kEdit]
-        let texts: Vec<str> = ["", "foo", "bar", "<|endoftext|>", "😀", "\n", std.text.repeat("中文abc", 3000)]
-        for i in 0..257 { texts.push("$i: abc  中文") }
-        for e in encodings {
-            let m = Tokenizer.open("tables", e)?
-            assert m.count_ordinary_batch([]).is_empty()
-            assert m.encode_ordinary_batch([]).is_empty()
-            let ids = m.encode_ordinary_batch(texts)
-            let counts = m.count_ordinary_batch(texts)
-            assert ids.len() == texts.len() && counts.len() == texts.len()
-            for i in 0..texts.len() {
-                assert ids[i] == m.encode_ordinary(texts[i])
-                assert counts[i] == ids[i].len()
-            }
+    let encodings: Vec<Encoding> = [.O200kBase, .Cl100kBase, .R50kBase]
+    for e in encodings {
+        let m = Tokenizer.for_encoding(e)?
+        for n in 23..=42 {
+            let prefix = std.text.repeat("a", n)
+            let spaces = std.text.repeat(" ", n)
+            let text = "${prefix}é$spaces!"
+            let it = m.pieces(text)
+            let .Some(first) = it.next() else { assert false; return }
+            assert first.len() == n + 2
+            let .Some(second) = it.next() else { assert false; return }
+            assert second.len() == n - 1
+            let .Some(last) = it.next() else { assert false; return }
+            assert last == " !" && it.next().is_none()
         }
     }
 }
 
 test "document cuts preserve whole scanner pieces at adversarial boundaries" {
-    provide { std.sys.Host } {
-        let encodings: Vec<Encoding> = [.O200kBase, .Cl100kBase, .R50kBase]
-        let text = "🧠你好   CAN'T A'ſ\n12 3456.\n/\r\n  ǘ 中文　 a\t 1\n𐀀 <|endoftext|>  !\n  123,45,६,xy,,!"
-        for e in encodings {
-            let m = Tokenizer.open("tables", e)?
-            let expected = m.encode_ordinary(text)
-            let cuts: u64 = 0
-            for i in 1..text.len() {
-                if document_cut(m, text, i, i+1) is .Some(end) {
-                    let left = m.encode_ordinary(text[..end])
-                    m.encode_ordinary_into(text[end..], mut left)
-                    assert left == expected
-                    cuts += 1
-                }
-            }
-            assert cuts >= 8
-        }
-    }
-}
-
-test "numeric tables split without whitespace" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        let m = Tokenizer.open("tables", .O200kBase)?
-        let text = std.text.repeat("1234,567,0,9,", 12000)
-        assert document_spans(m, text, 4).len() == 4
-        let ids = m.encode_ordinary(text)
-        assert m.encode_ordinary_parallel(text) == ids
-        assert m.count_ordinary_parallel(text) == ids.len()
-    }
-}
-
-test "single-document parallelism preserves order across cuts, gaps and serial fallback" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        let encodings: Vec<Encoding> = [.O200kBase, .O200kHarmony, .Cl100kBase, .R50kBase, .P50kBase, .P50kEdit]
-        let blocks = std.text.repeat("We'LL 你好😀\r\n !\n/\t A'ſ 1234567 <|endoftext|> ", 4000)
-        let long = std.text.repeat("你", 49152)
-        let gap = std.text.repeat("z", 65536)
-        let mixed = "$gap $gap"
-        for e in encodings {
-            let m = Tokenizer.open("tables", e)?
-            assert document_spans(m, blocks, 4).len() == 4
-            assert document_spans(m, blocks, 1).is_empty()
-            assert document_spans(m, long, 4).is_empty()
-            assert document_spans(m, mixed, 4).len() == 2
-            let samples = ["", "short", blocks.clone(), long.clone(), mixed.clone()]
-            for text in samples {
-                let expected = m.encode_ordinary(text)
-                assert m.count_ordinary_parallel(text) == expected.len()
-                assert m.encode_ordinary_parallel(text) == expected
+    let encodings: Vec<Encoding> = [.O200kBase, .Cl100kBase, .R50kBase]
+    let text = "🧠你好   CAN'T A'ſ\n12 3456.\n/\r\n  ǘ 中文　 a\t 1\n𐀀 <|endoftext|>  !\n  123,45,६,xy,,!"
+    for e in encodings {
+        let m = Tokenizer.for_encoding(e)?
+        let expected = m.encode_ordinary(text)
+        let cuts: u64 = 0
+        for i in 1..text.len() {
+            if document_cut(m, text, i, i+1) is .Some(end) {
+                let left = m.encode_ordinary(text[..end])
+                m.encode_ordinary_into(text[end..], mut left)
+                assert left == expected
+                cuts += 1
             }
         }
+        assert cuts >= 8
     }
 }
 
 test "periodic stitching matches byte-only tournament with partial cycles and append" {
-    provide { std.sys.Host } {
-        let bases: Vec<Encoding> = [.O200kBase, .Cl100kBase, .R50kBase, .P50kBase]
-        let units = ["a", " ", "ab", "abcde", "你好世界", "\r\n", "\u{301}", "1234567890", "xyzzyplugh", "!@#%&*()"]
-        for base in bases {
-            let m = Tokenizer.open("tables", base)?
-            for unit in units {
-                let text = std.text.repeat(unit, 10000 / unit.len() + 1)
-                let b: [u8] = text
-                let sizes: Vec<u64> = [8192, 8193, 9999]
-                for size in sizes {
-                    let piece = b[..size]
-                    let expected: Vec<u32> = [12345]
-                    let n = whole(m.tables, piece, mut expected, true)
-                    let ids: Vec<u32> = [12345]
-                    let bulk = periodic(m.tables, piece, mut ids, true)
-                    assert bulk == .Some(n) && ids == expected
-                    let sink: Vec<u32> = [12345]
-                    assert periodic(m.tables, piece, mut sink, false) == .Some(n)
-                    assert sink == [12345]
-                }
+    let bases: Vec<Encoding> = [.O200kBase, .Cl100kBase, .R50kBase, .P50kBase]
+    let units = ["a", " ", "ab", "abcde", "你好世界", "\r\n", "\u{301}", "1234567890", "xyzzyplugh", "!@#%&*()"]
+    for base in bases {
+        let m = Tokenizer.for_encoding(base)?
+        for unit in units {
+            let text = std.text.repeat(unit, 10000 / unit.len() + 1)
+            let b: [u8] = text
+            let sizes: Vec<u64> = [8192, 8193, 9999]
+            for size in sizes {
+                let piece = b[..size]
+                let expected: Vec<u32> = [12345]
+                let n = whole(m.tables, piece, mut expected, true)
+                let ids: Vec<u32> = [12345]
+                let bulk = periodic(m.tables, piece, mut ids, true)
+                assert bulk == .Some(n) && ids == expected
+                let sink: Vec<u32> = [12345]
+                assert periodic(m.tables, piece, mut sink, false) == .Some(n)
+                assert sink == [12345]
             }
         }
     }
 }
 
 test "reject false repetitions before touching caller output" {
-    provide { std.sys.Host } {
-        let m = Tokenizer.open("tables", .O200kBase)?
-        let run = std.text.repeat("a", 10000)
-        let ids: Vec<u32> = [42]
-        assert periodic(m.tables, run, mut ids, false).is_some()
-        let tail = "${run}b"
-        let mid = "${tail}$run"
-        assert periodic(m.tables, tail, mut ids, true).is_none()
-        assert periodic(m.tables, mid, mut ids, true).is_none()
-        assert ids == [42]
-        let expected: Vec<u32> = []
-        let n = whole(m.tables, mid, mut expected, true)
-        assert m.encode_ordinary(mid) == expected && m.count_ordinary(mid) == n
-    }
+    let m = Tokenizer.for_encoding(.O200kBase)?
+    let run = std.text.repeat("a", 10000)
+    let ids: Vec<u32> = [42]
+    assert periodic(m.tables, run, mut ids, false).is_some()
+    let tail = "${run}b"
+    let mid = "${tail}$run"
+    assert periodic(m.tables, tail, mut ids, true).is_none()
+    assert periodic(m.tables, mid, mut ids, true).is_none()
+    assert ids == [42]
+    let expected: Vec<u32> = []
+    let n = whole(m.tables, mid, mut expected, true)
+    assert m.encode_ordinary(mid) == expected && m.count_ordinary(mid) == n
 }
 
 test "scalar limits and CJK prefix scan agree with Unicode classes" {
-    provide { std.sys.Host } {
-        let m = Tokenizer.open("tables", .O200kBase)?
-        let bytes: Vec<u8> = [194,128, 223,191, 224,160,128, 239,191,191,
-            240,144,128,128, 244,143,191,191]
-        let points: Vec<u64> = [128, 2047, 2048, 65535, 65536, 1114111]
-        let i: u64 = 0
-        for cp in points {
-            let classes: Vec<u8> = Vec.filled(4992, 0)
-            classes[128 + (cp >> 8)] = 1
-            classes[4736 + (cp & 255)] = 25
-            let a = atom(classes, bytes, i)
-            assert a.flags == 25
-            i += if cp < 2048 { 2 } else if cp < 65536 { 3 } else { 4 }
-            assert a.end == i
-        }
-        let classes = m.scanner.classes
-        for cp in 0x4e00..=0x9fff {
-            let block = classes[128 + (cp >> 8)].to_u64()
-            assert classes[4480 + block * 256 + (cp & 255)] == 25
-        }
-        assert skip_ideographs("一鿿䷿", 0) == 6
-        assert skip_ideographs("你ꀀ", 0) == 3
-        let text = "你好世界一鿿界ABC!"
-        let it = m.pieces(text)
-        assert it.next() == .Some("你好世界一鿿界")
-        assert it.next() == .Some("ABC")
+    let m = Tokenizer.for_encoding(.O200kBase)?
+    let bytes: Vec<u8> = [194,128, 223,191, 224,160,128, 239,191,191,
+        240,144,128,128, 244,143,191,191]
+    let points: Vec<u64> = [128, 2047, 2048, 65535, 65536, 1114111]
+    let i: u64 = 0
+    for cp in points {
+        let classes: Vec<u8> = Vec.filled(4992, 0)
+        classes[128 + (cp >> 8)] = 1
+        classes[4736 + (cp & 255)] = 25
+        let a = atom(classes, bytes, i)
+        assert a.flags == 25
+        i += if cp < 2048 { 2 } else if cp < 65536 { 3 } else { 4 }
+        assert a.end == i
     }
+    let classes = m.scanner.classes
+    for cp in 0x4e00..=0x9fff {
+        let block = classes[128 + (cp >> 8)].to_u64()
+        assert classes[4480 + block * 256 + (cp & 255)] == 25
+    }
+    assert skip_ideographs("一鿿䷿", 0) == 6
+    assert skip_ideographs("你ꀀ", 0) == 3
+    let text = "你好世界一鿿界ABC!"
+    let it = m.pieces(text)
+    assert it.next() == .Some("你好世界一鿿界")
+    assert it.next() == .Some("ABC")
 }
 
 test "short piece cache verifies collisions and preserves prior output" {
-    provide { std.sys.Host } {
-        let m = Tokenizer.open("tables", .O200kBase)?
-        let a = " 中国文化你你你中国文化"
-        let b = " 中国文化鿿鿿鿿中国文化"
-        assert fingerprint(a) == fingerprint(b)
-        assert m.count_ordinary(a) != m.count_ordinary(b)
-        let middle = std.text.repeat("é", 62)
-        let limit = " ${middle}一"
-        assert limit.len() == 128
-        let pieces = [a.clone(), a, b.clone(), b, limit.clone(), limit]
-        let text = ""
-        let want: Vec<u32> = [42]
-        for i in 0..100 {
-            for piece in pieces {
-                text.push(piece)
-                m.encode_ordinary_into(piece, mut want)
-            }
+    let m = Tokenizer.for_encoding(.O200kBase)?
+    let a = " 中国文化你你你中国文化"
+    let b = " 中国文化鿿鿿鿿中国文化"
+    assert fingerprint(a) == fingerprint(b)
+    assert m.count_ordinary(a) != m.count_ordinary(b)
+    let middle = std.text.repeat("é", 62)
+    let limit = " ${middle}一"
+    assert limit.len() == 128
+    let pieces = [a.clone(), a, b.clone(), b, limit.clone(), limit]
+    let text = ""
+    let want: Vec<u32> = [42]
+    for i in 0..100 {
+        for piece in pieces {
+            text.push(piece)
+            m.encode_ordinary_into(piece, mut want)
         }
-        let got: Vec<u32> = [42]
-        m.encode_ordinary_into(text, mut got)
-        assert got == want
-        assert m.count_ordinary(text) == want.len() - 1
-        m.encode_ordinary_into(text, mut got)
-        assert got.len() == 2 * want.len() - 1
-        for j in 1..want.len() { assert got[want.len()+j-1] == want[j] }
     }
+    let got: Vec<u32> = [42]
+    m.encode_ordinary_into(text, mut got)
+    assert got == want
+    assert m.count_ordinary(text) == want.len() - 1
+    m.encode_ordinary_into(text, mut got)
+    assert got.len() == 2 * want.len() - 1
+    for j in 1..want.len() { assert got[want.len()+j-1] == want[j] }
 }
 
 test "fallback resolves ties across blocks and ignores padded lanes" {
-    provide { std.sys.Host } {
-        let m = Tokenizer.open("tables", .O200kBase)?
-        let t = m.tables
-        let samples = [std.text.repeat(" ", 1201), std.text.repeat("ab", 601),
-            std.text.repeat("你好world!", 120)]
-        for text in samples {
-            let bytes: [u8] = text
-            for size in [0u64, 1, 15, 16, 17, 47, 48, 49, 127, 128, 129, 1023, 1024, 1025, 1201] {
-                let b = bytes[..size]
-                let want: Vec<u32> = [42]
-                let got: Vec<u32> = [42]
-                let h = Harness {}
-                if size > 128 {
-                    let .Some(n) = windows(t, b, mut want, true, h) else { assert false; return }
-                    assert n + 1 == want.len()
-                } else if size > 0 {
-                    let _n = short(t, b, mut want, true)
-                }
-                assert whole(t, b, mut got, true) + 1 == want.len()
-                assert got == want
-                assert whole(t, b, mut got, false) + 1 == want.len()
-                assert got == want
+    let m = Tokenizer.for_encoding(.O200kBase)?
+    let t = m.tables
+    let samples = [std.text.repeat(" ", 1201), std.text.repeat("ab", 601),
+        std.text.repeat("你好world!", 120)]
+    for text in samples {
+        let bytes: [u8] = text
+        for size in [0u64, 1, 15, 16, 17, 47, 48, 49, 127, 128, 129, 1023, 1024, 1025, 1201] {
+            let b = bytes[..size]
+            let want: Vec<u32> = [42]
+            let got: Vec<u32> = [42]
+            let h = Harness {}
+            if size > 128 {
+                let .Some(n) = windows(t, b, mut want, true, h) else { assert false; return }
+                assert n + 1 == want.len()
+            } else if size > 0 {
+                let _n = short(t, b, mut want, true)
             }
+            assert whole(t, b, mut got, true) + 1 == want.len()
+            assert got == want
+            assert whole(t, b, mut got, false) + 1 == want.len()
+            assert got == want
         }
     }
 }
 
 test "o200k lowercase runs preserve marks, case transitions and contractions" {
-    provide { std.sys.Host } {
-        let m = Tokenizer.open("tables", .O200kBase)?
-        for n in 1..=48 {
-            let tail = std.text.repeat("a", n)
-            let first = "ABCDEFG$tail"
-            let second = "É${tail}́中abc'ſ"
-            let text = "${first}${second}Z9"
-            let it = m.pieces(text)
-            assert it.next() == .Some(first)
-            assert it.next() == .Some(second)
-            assert it.next() == .Some("Z")
-            assert it.next() == .Some("9")
-            assert it.next().is_none()
-        }
+    let m = Tokenizer.for_encoding(.O200kBase)?
+    for n in 1..=48 {
+        let tail = std.text.repeat("a", n)
+        let first = "ABCDEFG$tail"
+        let second = "É${tail}́中abc'ſ"
+        let text = "${first}${second}Z9"
+        let it = m.pieces(text)
+        assert it.next() == .Some(first)
+        assert it.next() == .Some(second)
+        assert it.next() == .Some("Z")
+        assert it.next() == .Some("9")
+        assert it.next().is_none()
     }
 }
 
@@ -485,125 +391,117 @@ test "pair zero distinguishes empty, displaced and terminal entries" {
 }
 
 test "every prepared merge remains reachable through collision chains" {
-    provide { std.sys.Host } {
-        let encodings: Vec<Encoding> = [.O200kBase, .Cl100kBase, .R50kBase, .P50kBase]
-        for e in encodings {
-            let m = Tokenizer.open("tables", e)?
-            let t = m.tables
-            let pairs: u64 = 0
-            for i in 0..t.lengths.len() {
-                let b = table_bytes(t, i.to_u32())
-                if b.len() < 2 { continue }
-                for j in 1..b.len() {
-                    let left = table_lookup(t, b[..j])
-                    let right = table_lookup(t, b[j..])
-                    if left == NONE || right == NONE { continue }
-                    assert table_rank(t, left, right) == i.to_u32()
-                    pairs += 1
-                }
+    let encodings: Vec<Encoding> = [.O200kBase, .Cl100kBase, .R50kBase, .P50kBase]
+    for e in encodings {
+        let m = Tokenizer.for_encoding(e)?
+        let t = m.tables
+        let pairs: u64 = 0
+        for i in 0..t.lengths.len() {
+            let b = table_bytes(t, i.to_u32())
+            if b.len() < 2 { continue }
+            for j in 1..b.len() {
+                let left = table_lookup(t, b[..j])
+                let right = table_lookup(t, b[j..])
+                if left == NONE || right == NONE { continue }
+                assert table_rank(t, left, right) == i.to_u32()
+                pairs += 1
             }
-            assert pairs == spec(e).pairs
         }
+        assert pairs == spec(e).pairs
     }
 }
 
 test "three-byte prefix guards match byte-only merges across neighbors" {
-    provide { std.sys.Host } {
-        let encodings: Vec<Encoding> = [.O200kBase, .Cl100kBase, .R50kBase, .P50kBase]
-        for e in encodings {
-            let m = Tokenizer.open("tables", e)?
-            let got: Vec<u32> = []
-            let want: Vec<u32> = []
-            for cp in 2048..65536 {
-                if cp >= 0xd800 && cp < 0xe000 { continue }
-                let b: Vec<u8> = [228,189,160, (224 | (cp >> 12)).to_u8(),
-                    (128 | ((cp >> 6) & 63)).to_u8(), (128 | (cp & 63)).to_u8(),
-                    230,151,165]
-                want.clear()
-                got.clear()
-                let n = whole(m.tables, b, mut want, true)
-                assert shifting(m.tables, b, mut got, true) == n
-                assert got == want
-                got.clear()
-                assert linked(m.tables, b, mut got, true) == n
-                assert got == want
-            }
+    let encodings: Vec<Encoding> = [.O200kBase, .Cl100kBase, .R50kBase, .P50kBase]
+    for e in encodings {
+        let m = Tokenizer.for_encoding(e)?
+        let got: Vec<u32> = []
+        let want: Vec<u32> = []
+        for cp in 2048..65536 {
+            if cp >= 0xd800 && cp < 0xe000 { continue }
+            let b: Vec<u8> = [228,189,160, (224 | (cp >> 12)).to_u8(),
+                (128 | ((cp >> 6) & 63)).to_u8(), (128 | (cp & 63)).to_u8(),
+                230,151,165]
+            want.clear()
+            got.clear()
+            let n = whole(m.tables, b, mut want, true)
+            assert shifting(m.tables, b, mut got, true) == n
+            assert got == want
+            got.clear()
+            assert linked(m.tables, b, mut got, true) == n
+            assert got == want
         }
     }
 }
 
 test "vector length loading rejects invalid interior offsets at first bad rank" {
-    provide { std.sys.Host } {
-        let model = Tokenizer.open("tables", .R50kBase)?
-        let layout = model.tables
-        for bad in [11u32, 141] {
-            let blob = std.bytes.Bytes.new()
-            blob.push_str("MAGI4")
-            blob.resize(layout.data_at + 256, 0)
-            for i in 0..=8 { blob.put_u32_le(layout.offsets_at + 4*i, (3*i).to_u32()) }
-            blob.put_u32_le(layout.offsets_at + 20, bad)
-            let _table = load_tables(.R50kBase, std.bytes.Bytes.into_vec(move blob)) catch {
-                Malformed { at } => {
-                    assert at == 4
-                    continue
-                }
+    let model = Tokenizer.for_encoding(.R50kBase)?
+    let layout = model.tables
+    for bad in [11u32, 141] {
+        let blob = std.bytes.Bytes.new()
+        blob.push_str("MAGI4")
+        blob.resize(layout.data_at + 256, 0)
+        for i in 0..=8 { blob.put_u32_le(layout.offsets_at + 4*i, (3*i).to_u32()) }
+        blob.put_u32_le(layout.offsets_at + 20, bad)
+        let _table = load_tables(.R50kBase, std.bytes.Bytes.into_vec(move blob)) catch {
+            Malformed { at } => {
+                assert at == 4
+                continue
             }
-            assert false
         }
+        assert false
     }
 }
 
 test "borrowed vocabulary indices agree with owned indices including p50k gap" {
-    provide { std.sys.Host } {
-        let encodings: Vec<Encoding> = [.O200kBase, .O200kHarmony, .Cl100kBase, .R50kBase, .P50kBase, .P50kEdit]
-        for e in encodings {
-            let s = spec(e)
-            let name = s.name
-            let file = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str("tables/$name.bin"))?
-            defer std.ReadMap.close(move file)?
-            let bytes = file.view_of()
-            let m = Tokenizer.from_vocabulary("tables", e, bytes)?
-            let owned = Tokenizer.open("tables", e)?
-            assert m.tables.blob.len() == 0
-            assert m.tables.single == owned.tables.single
-            for i in 0..65536 { assert double_rank(m.tables, i) == owned.tables.double[i] }
-            assert std.bytes.eq(token_lengths(m.tables), owned.tables.lengths)
-            let end = m.tables.data_at + std.bytes.load_u32_le(bytes, m.tables.data_at-4).to_u64()
-            let legacy = Tokenizer.from_vocabulary("tables", e, bytes[..end])?
-            assert legacy.tables.index.is_none()
-            assert legacy.tables.double == owned.tables.double
-            assert legacy.tables.lengths == owned.tables.lengths
-            if bytes.len() == end + 4 + 1024 + DOUBLE_BYTES + owned.tables.lengths.len() {
-                assert m.tables.index.is_some()
-                assert m.tables.double.is_empty() && m.tables.lengths.is_empty()
-                let short = Tokenizer.from_vocabulary("tables", e, bytes[..bytes.len()-1])?
-                assert short.tables.index.is_none()
-                assert short.tables.lengths == owned.tables.lengths
-                assert short.tables.double == owned.tables.double
-            }
-            let text = "Hello, 你好世界! <|endoftext|>"
-            let ids = owned.encode_with_special_tokens(text)
-            assert m.encode_with_special_tokens(text) == ids
-            assert legacy.encode_with_special_tokens(text) == ids
-            assert m.decode(ids) == .Some(text.clone())
+    let encodings: Vec<Encoding> = [.O200kBase, .O200kHarmony, .Cl100kBase, .R50kBase, .P50kBase, .P50kEdit]
+    for e in encodings {
+        let data = e.vocabulary_bytes()?
+        let bytes: [u8] = data
+        let m = Tokenizer.from_vocabulary(e, bytes, unicode_bytes()?)?
+        let owned = Tokenizer.from_snapshot(e, data.clone(), unicode_bytes()?)?
+        let embedded = Tokenizer.for_encoding(e)?
+        assert embedded.tables.single == owned.tables.single
+        assert embedded.tables.double == owned.tables.double
+        assert embedded.tables.lengths == owned.tables.lengths
+        assert m.tables.blob.len() == 0
+        assert m.tables.single == owned.tables.single
+        for i in 0..65536 { assert double_rank(m.tables, i) == owned.tables.double[i] }
+        assert std.bytes.eq(token_lengths(m.tables), owned.tables.lengths)
+        let end = m.tables.data_at + std.bytes.load_u32_le(bytes, m.tables.data_at-4).to_u64()
+        let legacy = Tokenizer.from_vocabulary(e, bytes[..end], unicode_bytes()?)?
+        assert legacy.tables.index.is_none()
+        assert legacy.tables.double == owned.tables.double
+        assert legacy.tables.lengths == owned.tables.lengths
+        if bytes.len() == end + 4 + 1024 + DOUBLE_BYTES + owned.tables.lengths.len() {
+            assert m.tables.index.is_some()
+            assert m.tables.double.is_empty() && m.tables.lengths.is_empty()
+            let short = Tokenizer.from_vocabulary(e, bytes[..bytes.len()-1], unicode_bytes()?)?
+            assert short.tables.index.is_none()
+            assert short.tables.lengths == owned.tables.lengths
+            assert short.tables.double == owned.tables.double
         }
+        let text = "Hello, 你好世界! <|endoftext|>"
+        let ids = owned.encode_with_special_tokens(text)
+        assert embedded.encode_with_special_tokens(text) == ids
+        assert m.encode_with_special_tokens(text) == ids
+        assert legacy.encode_with_special_tokens(text) == ids
+        assert m.decode(ids) == .Some(text.clone())
     }
 }
 
 test "window cache verifies differing interiors after same slot selection" {
-    provide { std.sys.Host } {
-        let m = Tokenizer.open("tables", .O200kBase)?
-        let a = std.text.repeat("a", 128)
-        let edge = std.text.repeat("a", 8)
-        let middle = std.text.repeat("b", 112)
-        let text = "$a$edge$middle$edge"
-        let b: [u8] = text
-        assert window_slot(b[..128]) == window_slot(b[128..])
-        let w = Window {}
-        merge_window(m.tables, b, mut w, 0, 128)
-        merge_window(m.tables, b, mut w, 128, 256)
-        let expected: Vec<u32> = []
-        let _count = whole(m.tables, b[128..], mut expected, true)
-        assert w.ids == expected
-    }
+    let m = Tokenizer.for_encoding(.O200kBase)?
+    let a = std.text.repeat("a", 128)
+    let edge = std.text.repeat("a", 8)
+    let middle = std.text.repeat("b", 112)
+    let text = "$a$edge$middle$edge"
+    let b: [u8] = text
+    assert window_slot(b[..128]) == window_slot(b[128..])
+    let w = Window {}
+    merge_window(m.tables, b, mut w, 0, 128)
+    merge_window(m.tables, b, mut w, 128, 256)
+    let expected: Vec<u32> = []
+    let _count = whole(m.tables, b[128..], mut expected, true)
+    assert w.ids == expected
 }

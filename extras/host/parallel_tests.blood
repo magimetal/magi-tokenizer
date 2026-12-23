@@ -1,0 +1,55 @@
+namespace magi_host
+
+test "parallel batches keep input order and isolation" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let encodings: Vec<magi.Encoding> = [.O200kBase, .O200kHarmony, .Cl100kBase, .R50kBase, .P50kBase, .P50kEdit]
+        let texts: Vec<str> = ["", "foo", "bar", "<|endoftext|>", "😀", "\n", std.text.repeat("中文abc", 3000)]
+        for i in 0..257 { texts.push("$i: abc  中文") }
+        for e in encodings {
+            let m = magi.Tokenizer.for_encoding(e)?
+            assert count_ordinary_batch(m, []).is_empty()
+            assert encode_ordinary_batch(m, []).is_empty()
+            let ids = encode_ordinary_batch(m, texts)
+            let counts = count_ordinary_batch(m, texts)
+            assert ids.len() == texts.len() && counts.len() == texts.len()
+            for i in 0..texts.len() {
+                assert ids[i] == m.encode_ordinary(texts[i])
+                assert counts[i] == ids[i].len()
+            }
+        }
+    }
+}
+
+test "numeric tables split without whitespace" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let m = magi.Tokenizer.for_encoding(.O200kBase)?
+        let text = std.text.repeat("1234,567,0,9,", 12000)
+        assert m.document_spans(text, 4).len() == 4
+        let ids = m.encode_ordinary(text)
+        assert encode_ordinary_parallel(m, text) == ids
+        assert count_ordinary_parallel(m, text) == ids.len()
+    }
+}
+
+test "single-document parallelism preserves order across cuts, gaps and serial fallback" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let encodings: Vec<magi.Encoding> = [.O200kBase, .O200kHarmony, .Cl100kBase, .R50kBase, .P50kBase, .P50kEdit]
+        let blocks = std.text.repeat("We'LL 你好😀\r\n !\n/\t A'ſ 1234567 <|endoftext|> ", 4000)
+        let long = std.text.repeat("你", 49152)
+        let gap = std.text.repeat("z", 65536)
+        let mixed = "$gap $gap"
+        for e in encodings {
+            let m = magi.Tokenizer.for_encoding(e)?
+            assert m.document_spans(blocks, 4).len() == 4
+            assert m.document_spans(blocks, 1).is_empty()
+            assert m.document_spans(long, 4).is_empty()
+            assert m.document_spans(mixed, 4).len() == 2
+            let samples = ["", "short", blocks.clone(), long.clone(), mixed.clone()]
+            for text in samples {
+                let expected = m.encode_ordinary(text)
+                assert count_ordinary_parallel(m, text) == expected.len()
+                assert encode_ordinary_parallel(m, text) == expected
+            }
+        }
+    }
+}

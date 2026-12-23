@@ -1,0 +1,8 @@
+[package]
+name = "magi-tokenizer-example"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+magi-tokenizer = { path = "../../rust" }

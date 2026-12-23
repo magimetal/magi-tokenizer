@@ -1,0 +1,252 @@
+Packaging comparison, working tree based on 300be86 (not a release)
+Apple M5 Pro, arm64 macOS 27.0.1, Blood 0.0.19, rustc 1.99.1, release builds.
+MAGI_TOKENIZER_ASSETS unset: no fixture_200k or session_snapshots.
+BLOOD_THREADS=4 MAGI_TOKENIZER_SOURCE=rust/src:bench/src MAGI_TOKENIZER_BLOOD=blood MAGI_TOKENIZER_BLOOD_EMBEDDED=1 MAGI_TOKENIZER_BLOOD_BASELINE=blood/tokenizer
+Run bench/target/release/magi-tokenizer-bench with subcommand shown below.
+Serial timing excludes initialization. 'base' = owned file reads, 'blood' = embedded.
+Rightmost speedups compare Rust magi-tokenizer, not Blood, against references.
+
+After host adapter split: o200k initialization plus first count (13 tokens).
+11 fresh processes per mode. Wall time excludes launch. Peak RSS from /usr/bin/time -l.
+No filesystem cache flush. Median ms / peak MiB:
+  embedded 43.998 / 29.39; owned 2.127 / 17.75; mapped 0.162 / 2.67; Rust 0.022 / 2.44.
+File sizes, bytes (examples differ in scope):
+  Blood demo (six encodings) 3984113; standalone Git consumer 3966789;
+  Blood CLI with adapters 4333910; Rust example (default features) 20186448.
+blood/tokenizer startup-embedded
+  ms / peak MiB: 42.773/29.39  43.998/29.39  43.134/29.39  44.343/29.39  43.629/29.39  44.310/29.39  44.550/29.39  43.709/29.38  44.057/29.39  46.809/29.39  43.368/29.39
+blood/tokenizer startup blood/tables
+  ms / peak MiB: 2.244/17.75  2.037/17.75  2.146/17.75  2.115/17.75  2.128/17.75  2.030/17.75  2.128/17.73  2.046/17.75  2.039/17.75  2.153/17.75  2.127/17.75
+blood/tokenizer startup-mapped blood/tables
+  ms / peak MiB: 0.160/2.67  0.179/2.67  0.151/2.67  0.170/2.67  0.194/2.67  0.162/2.67  0.183/2.67  0.157/2.67  0.157/2.67  0.160/2.67  0.162/2.67
+bench/target/release/magi-tokenizer-bench startup magi
+  ms / peak MiB: 0.023/2.42  0.022/2.42  0.022/2.44  0.028/2.44  0.022/2.44  0.022/2.44  0.022/2.44  0.021/2.44  0.024/2.44  0.028/2.44  0.022/2.44
+
+After host adapter split: verify, additionally MAGI_TOKENIZER_BLOOD_BASELINE_MAPPED=1
+First peer mapped, second embedded.
+o200k/unicode_sweep: exact ids for 4572 texts; blood/tokenizer exact; blood/tokenizer exact
+o200k/forced_fallback: exact ids for 140 texts, 2224 fallbacks; blood/tokenizer exact; blood/tokenizer exact
+harmony/unicode_sweep: exact ids for 4572 texts; blood/tokenizer exact; blood/tokenizer exact
+harmony/forced_fallback: exact ids for 140 texts, 10842 fallbacks; blood/tokenizer exact; blood/tokenizer exact
+cl100k/unicode_sweep: exact ids for 4572 texts; blood/tokenizer exact; blood/tokenizer exact
+cl100k/forced_fallback: exact ids for 140 texts, 3892 fallbacks; blood/tokenizer exact; blood/tokenizer exact
+r50k/unicode_sweep: exact ids for 4572 texts; blood/tokenizer exact; blood/tokenizer exact
+r50k/forced_fallback: exact ids for 140 texts, 1960 fallbacks; blood/tokenizer exact; blood/tokenizer exact
+p50k/unicode_sweep: exact ids for 4572 texts; blood/tokenizer exact; blood/tokenizer exact
+p50k/forced_fallback: exact ids for 140 texts, 1960 fallbacks; blood/tokenizer exact; blood/tokenizer exact
+p50k_edit/unicode_sweep: exact ids for 4572 texts; blood/tokenizer exact; blood/tokenizer exact
+p50k_edit/forced_fallback: exact ids for 140 texts, 3360 fallbacks; blood/tokenizer exact; blood/tokenizer exact
+o200k/source_1MiB: exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact
+o200k/source_48B_chunks: exact ids for 4542 texts; blood/tokenizer exact; blood/tokenizer exact
+o200k/source_256B_chunks: exact ids for 852 texts; blood/tokenizer exact; blood/tokenizer exact
+o200k/multilingual: exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact
+o200k/multilingual_varied: exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact
+o200k/scanner_edges: exact ids for 20000 texts; blood/tokenizer exact; blood/tokenizer exact
+o200k/long_runs: exact ids for 9 texts; blood/tokenizer exact; blood/tokenizer exact
+o200k/long_unrepeated: exact ids for 131 texts; blood/tokenizer exact; blood/tokenizer exact
+o200k/random_cjk_ineligible: exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact
+o200k/special_tokens: exact ids and policies; blood/tokenizer exact; blood/tokenizer exact
+harmony/source_1MiB: exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact
+harmony/source_48B_chunks: exact ids for 4542 texts; blood/tokenizer exact; blood/tokenizer exact
+harmony/source_256B_chunks: exact ids for 852 texts; blood/tokenizer exact; blood/tokenizer exact
+harmony/multilingual: exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact
+harmony/multilingual_varied: exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact
+harmony/scanner_edges: exact ids for 20000 texts; blood/tokenizer exact; blood/tokenizer exact
+harmony/long_runs: exact ids for 9 texts; blood/tokenizer exact; blood/tokenizer exact
+harmony/long_unrepeated: exact ids for 131 texts; blood/tokenizer exact; blood/tokenizer exact
+harmony/random_cjk_ineligible: exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact
+harmony/special_tokens: exact ids and policies; blood/tokenizer exact; blood/tokenizer exact
+cl100k/source_1MiB: exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact
+cl100k/source_48B_chunks: exact ids for 4542 texts; blood/tokenizer exact; blood/tokenizer exact
+cl100k/source_256B_chunks: exact ids for 852 texts; blood/tokenizer exact; blood/tokenizer exact
+cl100k/multilingual: exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact
+cl100k/multilingual_varied: exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact
+cl100k/scanner_edges: exact ids for 20000 texts; blood/tokenizer exact; blood/tokenizer exact
+cl100k/long_runs: exact ids for 9 texts; blood/tokenizer exact; blood/tokenizer exact
+cl100k/long_unrepeated: exact ids for 131 texts; blood/tokenizer exact; blood/tokenizer exact
+cl100k/random_cjk_ineligible: exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact
+cl100k/special_tokens: exact ids and policies; blood/tokenizer exact; blood/tokenizer exact
+r50k/source_1MiB: exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact
+r50k/source_48B_chunks: exact ids for 4542 texts; blood/tokenizer exact; blood/tokenizer exact
+r50k/source_256B_chunks: exact ids for 852 texts; blood/tokenizer exact; blood/tokenizer exact
+r50k/multilingual: exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact
+r50k/multilingual_varied: exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact
+r50k/scanner_edges: exact ids for 20000 texts; blood/tokenizer exact; blood/tokenizer exact
+r50k/long_runs: exact ids for 9 texts; blood/tokenizer exact; blood/tokenizer exact
+r50k/long_unrepeated: exact ids for 131 texts; blood/tokenizer exact; blood/tokenizer exact
+r50k/random_cjk_ineligible: exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact
+r50k/special_tokens: exact ids and policies; blood/tokenizer exact; blood/tokenizer exact
+p50k/source_1MiB: exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact
+p50k/source_48B_chunks: exact ids for 4542 texts; blood/tokenizer exact; blood/tokenizer exact
+p50k/source_256B_chunks: exact ids for 852 texts; blood/tokenizer exact; blood/tokenizer exact
+p50k/multilingual: exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact
+p50k/multilingual_varied: exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact
+p50k/scanner_edges: exact ids for 20000 texts; blood/tokenizer exact; blood/tokenizer exact
+p50k/long_runs: exact ids for 9 texts; blood/tokenizer exact; blood/tokenizer exact
+p50k/long_unrepeated: exact ids for 131 texts; blood/tokenizer exact; blood/tokenizer exact
+p50k/random_cjk_ineligible: exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact
+p50k/special_tokens: exact ids and policies; blood/tokenizer exact; blood/tokenizer exact
+p50k_edit/source_1MiB: exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact
+p50k_edit/source_48B_chunks: exact ids for 4542 texts; blood/tokenizer exact; blood/tokenizer exact
+p50k_edit/source_256B_chunks: exact ids for 852 texts; blood/tokenizer exact; blood/tokenizer exact
+p50k_edit/multilingual: exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact
+p50k_edit/multilingual_varied: exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact
+p50k_edit/scanner_edges: exact ids for 20000 texts; blood/tokenizer exact; blood/tokenizer exact
+p50k_edit/long_runs: exact ids for 9 texts; blood/tokenizer exact; blood/tokenizer exact
+p50k_edit/long_unrepeated: exact ids for 131 texts; blood/tokenizer exact; blood/tokenizer exact
+p50k_edit/random_cjk_ineligible: exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact
+p50k_edit/special_tokens: exact ids and policies; blood/tokenizer exact; blood/tokenizer exact
+Verified 72 encoding/workload combinations without timing.
+
+Before host adapter split: bench, owned vs embedded
+o200k/unicode_sweep: exact ids for 4572 texts; blood/tokenizer exact; blood/tokenizer exact
+o200k/forced_fallback: exact ids for 140 texts, 2224 fallbacks; blood/tokenizer exact; blood/tokenizer exact
+harmony/unicode_sweep: exact ids for 4572 texts; blood/tokenizer exact; blood/tokenizer exact
+harmony/forced_fallback: exact ids for 140 texts, 10842 fallbacks; blood/tokenizer exact; blood/tokenizer exact
+cl100k/unicode_sweep: exact ids for 4572 texts; blood/tokenizer exact; blood/tokenizer exact
+cl100k/forced_fallback: exact ids for 140 texts, 3892 fallbacks; blood/tokenizer exact; blood/tokenizer exact
+r50k/unicode_sweep: exact ids for 4572 texts; blood/tokenizer exact; blood/tokenizer exact
+r50k/forced_fallback: exact ids for 140 texts, 1960 fallbacks; blood/tokenizer exact; blood/tokenizer exact
+p50k/unicode_sweep: exact ids for 4572 texts; blood/tokenizer exact; blood/tokenizer exact
+p50k/forced_fallback: exact ids for 140 texts, 1960 fallbacks; blood/tokenizer exact; blood/tokenizer exact
+p50k_edit/unicode_sweep: exact ids for 4572 texts; blood/tokenizer exact; blood/tokenizer exact
+p50k_edit/forced_fallback: exact ids for 140 texts, 3360 fallbacks; blood/tokenizer exact; blood/tokenizer exact
+encoding/workload                 MiB |    magi cnt  tiktok cnt  bpeoai cnt |    magi enc  tiktok enc  bpeoai enc |    base cnt    base enc |   blood cnt   blood enc | speedup vs tiktoken / bpe-openai
+o200k/source_1MiB               0.208 |   216.4MiB/s    14.1MiB/s    36.4MiB/s |   217.9MiB/s    14.1MiB/s    34.9MiB/s |   244.4MiB/s   245.0MiB/s |   245.6MiB/s   244.0MiB/s | count 15.32x/5.95x encode 15.42x/6.24x
+o200k/source_48B_chunks         0.208 |   170.8MiB/s    12.7MiB/s    35.7MiB/s |   146.7MiB/s    12.7MiB/s    30.7MiB/s |   197.9MiB/s   182.2MiB/s |   207.0MiB/s   180.4MiB/s | count 13.43x/4.79x encode 11.53x/4.78x
+o200k/source_256B_chunks        0.208 |   200.8MiB/s    13.7MiB/s    35.9MiB/s |   190.3MiB/s    13.7MiB/s    33.3MiB/s |   226.6MiB/s   218.0MiB/s |   228.7MiB/s   218.9MiB/s | count 14.68x/5.59x encode 13.92x/5.72x
+o200k/multilingual              0.468 |   138.2MiB/s    27.7MiB/s    64.5MiB/s |   136.3MiB/s    27.7MiB/s    62.1MiB/s |   364.4MiB/s   351.2MiB/s |   361.0MiB/s   346.7MiB/s | count 4.99x/2.14x encode 4.92x/2.19x
+o200k/multilingual_varied       0.469 |    44.8MiB/s    17.4MiB/s    27.3MiB/s |    44.1MiB/s    17.4MiB/s    26.4MiB/s |    62.5MiB/s    60.1MiB/s |    62.4MiB/s    60.5MiB/s | count 2.57x/1.64x encode 2.53x/1.67x
+o200k/scanner_edges             0.262 |    51.1MiB/s    11.4MiB/s    28.3MiB/s |    44.5MiB/s    11.4MiB/s    23.5MiB/s |    62.4MiB/s    58.6MiB/s |    61.6MiB/s    58.3MiB/s | count 4.48x/1.81x encode 3.90x/1.90x
+o200k/long_runs                 1.678 |   643.7MiB/s     9.7MiB/s   111.2MiB/s |   636.9MiB/s     9.7MiB/s   103.7MiB/s |  3488.4MiB/s  2628.3MiB/s |  3413.2MiB/s  2613.0MiB/s | count 66.47x/5.79x encode 65.77x/6.14x
+o200k/long_unrepeated           0.680 |    47.7MiB/s    10.0MiB/s    30.3MiB/s |    48.2MiB/s    10.0MiB/s    29.9MiB/s |    62.7MiB/s    62.5MiB/s |    62.1MiB/s    63.0MiB/s | count 4.79x/1.57x encode 4.84x/1.62x
+o200k/random_cjk_ineligible     0.229 |   166.3MiB/s    15.1MiB/s    63.1MiB/s |   162.6MiB/s    15.1MiB/s    61.1MiB/s |   292.8MiB/s   292.0MiB/s |   291.2MiB/s   288.9MiB/s | count 11.00x/2.63x encode 10.76x/2.66x
+o200k/special_tokens            0.225 |   194.0MiB/s    14.5MiB/s           - |   196.1MiB/s    14.5MiB/s           - |   222.1MiB/s   225.0MiB/s |   223.1MiB/s   225.4MiB/s | count 13.36x encode 13.50x
+harmony/source_1MiB         exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as o200k, not timed
+harmony/source_48B_chunks   exact ids for 4542 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as o200k, not timed
+harmony/source_256B_chunks  exact ids for 852 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as o200k, not timed
+harmony/multilingual        exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as o200k, not timed
+harmony/multilingual_varied exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as o200k, not timed
+harmony/scanner_edges       exact ids for 20000 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as o200k, not timed
+harmony/long_runs           exact ids for 9 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as o200k, not timed
+harmony/long_unrepeated     exact ids for 131 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as o200k, not timed
+harmony/random_cjk_ineligible exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as o200k, not timed
+harmony/special_tokens          0.229 |   173.2MiB/s    14.5MiB/s           - |   175.9MiB/s    14.5MiB/s           - |   219.7MiB/s   219.7MiB/s |   221.4MiB/s   224.6MiB/s | count 11.97x encode 12.15x
+cl100k/source_1MiB              0.208 |   227.4MiB/s     8.3MiB/s    37.3MiB/s |   232.0MiB/s     8.3MiB/s    35.5MiB/s |   242.1MiB/s   241.1MiB/s |   244.4MiB/s   247.4MiB/s | count 27.28x/6.10x encode 27.82x/6.53x
+cl100k/source_48B_chunks        0.208 |   184.6MiB/s     7.8MiB/s    35.7MiB/s |   154.7MiB/s     7.8MiB/s    30.9MiB/s |   203.0MiB/s   181.0MiB/s |   207.2MiB/s   184.1MiB/s | count 23.67x/5.17x encode 19.85x/5.01x
+cl100k/source_256B_chunks       0.208 |   216.2MiB/s     8.2MiB/s    36.3MiB/s |   202.2MiB/s     8.2MiB/s    33.7MiB/s |   221.7MiB/s   213.2MiB/s |   224.1MiB/s   215.5MiB/s | count 26.43x/5.96x encode 24.73x/5.99x
+cl100k/multilingual             0.468 |   143.8MiB/s    19.2MiB/s    61.0MiB/s |   138.8MiB/s    19.2MiB/s    57.2MiB/s |   291.9MiB/s   276.2MiB/s |   296.0MiB/s   279.8MiB/s | count 7.48x/2.36x encode 7.22x/2.42x
+cl100k/multilingual_varied      0.469 |    56.2MiB/s    18.1MiB/s    35.1MiB/s |    56.7MiB/s    18.1MiB/s    33.4MiB/s |    79.9MiB/s    78.0MiB/s |    81.4MiB/s    79.0MiB/s | count 3.11x/1.60x encode 3.13x/1.69x
+cl100k/scanner_edges            0.262 |    55.5MiB/s     7.8MiB/s    28.7MiB/s |    47.2MiB/s     7.8MiB/s    23.4MiB/s |    71.5MiB/s    64.4MiB/s |    71.0MiB/s    64.7MiB/s | count 7.08x/1.94x encode 6.01x/2.01x
+cl100k/long_runs                1.678 |   666.0MiB/s    10.4MiB/s    79.8MiB/s |   661.7MiB/s    10.4MiB/s    76.5MiB/s |  3364.7MiB/s  2460.8MiB/s |  3369.2MiB/s  2432.2MiB/s | count 64.06x/8.34x encode 63.65x/8.65x
+cl100k/long_unrepeated          0.680 |    53.6MiB/s    10.6MiB/s    31.5MiB/s |    53.2MiB/s    10.6MiB/s    30.3MiB/s |    68.7MiB/s    68.4MiB/s |    68.3MiB/s    68.7MiB/s | count 5.05x/1.70x encode 5.01x/1.75x
+cl100k/random_cjk_ineligible     0.229 |    65.6MiB/s    12.1MiB/s    50.7MiB/s |    59.9MiB/s    12.1MiB/s    43.5MiB/s |   110.6MiB/s   109.4MiB/s |   109.8MiB/s   112.8MiB/s | count 5.42x/1.29x encode 4.95x/1.38x
+cl100k/special_tokens           0.225 |   201.6MiB/s     8.8MiB/s           - |   205.0MiB/s     8.8MiB/s           - |   216.2MiB/s   217.4MiB/s |   218.5MiB/s   218.7MiB/s | count 22.92x encode 23.31x
+r50k/source_1MiB                0.208 |   209.1MiB/s     9.2MiB/s           - |   212.2MiB/s     9.2MiB/s           - |   271.5MiB/s   259.1MiB/s |   276.4MiB/s   267.8MiB/s | count 22.81x encode 23.15x
+r50k/source_48B_chunks          0.208 |   168.5MiB/s     8.4MiB/s           - |   140.7MiB/s     8.4MiB/s           - |   204.5MiB/s   176.8MiB/s |   210.0MiB/s   177.0MiB/s | count 20.18x encode 16.85x
+r50k/source_256B_chunks         0.208 |   197.2MiB/s     8.9MiB/s           - |   177.7MiB/s     8.9MiB/s           - |   237.2MiB/s   217.0MiB/s |   236.9MiB/s   213.8MiB/s | count 22.10x encode 19.92x
+r50k/multilingual               0.468 |   144.3MiB/s    18.5MiB/s           - |   135.5MiB/s    18.5MiB/s           - |   284.5MiB/s   258.9MiB/s |   285.0MiB/s   259.7MiB/s | count 7.80x encode 7.33x
+r50k/multilingual_varied        0.469 |    68.1MiB/s    20.1MiB/s           - |    66.2MiB/s    20.1MiB/s           - |    95.1MiB/s    89.1MiB/s |    93.1MiB/s    87.7MiB/s | count 3.39x encode 3.30x
+r50k/scanner_edges              0.262 |    56.3MiB/s     7.2MiB/s           - |    45.6MiB/s     7.2MiB/s           - |    76.1MiB/s    66.4MiB/s |    77.2MiB/s    66.5MiB/s | count 7.85x encode 6.35x
+r50k/long_runs                  1.678 |   774.8MiB/s    15.3MiB/s           - |   733.4MiB/s    15.3MiB/s           - |  2805.1MiB/s  2254.0MiB/s |  2520.7MiB/s  2104.6MiB/s | count 50.74x encode 48.03x
+r50k/long_unrepeated            0.680 |    49.6MiB/s    13.5MiB/s           - |    49.1MiB/s    13.5MiB/s           - |    61.7MiB/s    61.9MiB/s |    62.2MiB/s    61.9MiB/s | count 3.69x encode 3.65x
+r50k/random_cjk_ineligible      0.229 |    75.1MiB/s    32.6MiB/s           - |    73.8MiB/s    32.6MiB/s           - |   107.7MiB/s   107.0MiB/s |   106.0MiB/s   106.0MiB/s | count 2.31x encode 2.27x
+r50k/special_tokens             0.224 |   191.5MiB/s     9.7MiB/s           - |   192.5MiB/s     9.7MiB/s           - |   232.3MiB/s   224.3MiB/s |   235.4MiB/s   223.5MiB/s | count 19.77x encode 19.86x
+p50k/source_1MiB                0.208 |   198.0MiB/s     9.1MiB/s           - |   195.2MiB/s     9.1MiB/s           - |   288.9MiB/s   276.1MiB/s |   285.2MiB/s   275.3MiB/s | count 21.76x encode 21.45x
+p50k/source_48B_chunks          0.208 |   154.6MiB/s     8.3MiB/s           - |   131.3MiB/s     8.3MiB/s           - |   189.4MiB/s   164.7MiB/s |   188.4MiB/s   166.1MiB/s | count 18.62x encode 15.81x
+p50k/source_256B_chunks         0.208 |   184.6MiB/s     8.8MiB/s           - |   173.1MiB/s     8.8MiB/s           - |   211.3MiB/s   196.5MiB/s |   211.7MiB/s   196.7MiB/s | count 20.86x encode 19.56x
+p50k/multilingual               0.468 |   144.7MiB/s    18.7MiB/s           - |   137.4MiB/s    18.7MiB/s           - |   282.9MiB/s   261.2MiB/s |   282.3MiB/s   257.3MiB/s | count 7.75x encode 7.35x
+p50k/multilingual_varied        0.469 |    68.0MiB/s    20.3MiB/s           - |    66.2MiB/s    20.3MiB/s           - |    92.8MiB/s    88.9MiB/s |    94.8MiB/s    89.2MiB/s | count 3.35x encode 3.26x
+p50k/scanner_edges              0.262 |    57.3MiB/s     7.5MiB/s           - |    46.6MiB/s     7.5MiB/s           - |    77.1MiB/s    65.8MiB/s |    77.1MiB/s    67.7MiB/s | count 7.68x encode 6.24x
+p50k/long_runs                  1.678 |   777.7MiB/s    10.6MiB/s           - |   773.2MiB/s    10.6MiB/s           - |  2791.2MiB/s  2341.9MiB/s |  2986.6MiB/s  2318.7MiB/s | count 73.28x encode 72.86x
+p50k/long_unrepeated            0.680 |    49.5MiB/s    13.6MiB/s           - |    49.1MiB/s    13.6MiB/s           - |    62.5MiB/s    62.3MiB/s |    62.2MiB/s    62.5MiB/s | count 3.63x encode 3.60x
+p50k/random_cjk_ineligible      0.229 |    74.6MiB/s    33.1MiB/s           - |    73.0MiB/s    33.1MiB/s           - |   106.8MiB/s   105.8MiB/s |   107.5MiB/s   106.7MiB/s | count 2.25x encode 2.21x
+p50k/special_tokens             0.224 |   172.3MiB/s     9.3MiB/s           - |   173.4MiB/s     9.3MiB/s           - |   208.4MiB/s   202.9MiB/s |   205.3MiB/s   203.4MiB/s | count 18.61x encode 18.73x
+p50k_edit/source_1MiB       exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as p50k, not timed
+p50k_edit/source_48B_chunks exact ids for 4542 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as p50k, not timed
+p50k_edit/source_256B_chunks exact ids for 852 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as p50k, not timed
+p50k_edit/multilingual      exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as p50k, not timed
+p50k_edit/multilingual_varied exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as p50k, not timed
+p50k_edit/scanner_edges     exact ids for 20000 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as p50k, not timed
+p50k_edit/long_runs         exact ids for 9 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as p50k, not timed
+p50k_edit/long_unrepeated   exact ids for 131 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as p50k, not timed
+p50k_edit/random_cjk_ineligible exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as p50k, not timed
+p50k_edit/special_tokens        0.225 |   173.8MiB/s     9.4MiB/s           - |   175.6MiB/s     9.4MiB/s           - |   212.0MiB/s   203.5MiB/s |   202.4MiB/s   195.6MiB/s | count 18.40x encode 18.60x
+
+After host adapter split: bench, owned vs embedded
+o200k/unicode_sweep: exact ids for 4572 texts; blood/tokenizer exact; blood/tokenizer exact
+o200k/forced_fallback: exact ids for 140 texts, 2224 fallbacks; blood/tokenizer exact; blood/tokenizer exact
+harmony/unicode_sweep: exact ids for 4572 texts; blood/tokenizer exact; blood/tokenizer exact
+harmony/forced_fallback: exact ids for 140 texts, 10842 fallbacks; blood/tokenizer exact; blood/tokenizer exact
+cl100k/unicode_sweep: exact ids for 4572 texts; blood/tokenizer exact; blood/tokenizer exact
+cl100k/forced_fallback: exact ids for 140 texts, 3892 fallbacks; blood/tokenizer exact; blood/tokenizer exact
+r50k/unicode_sweep: exact ids for 4572 texts; blood/tokenizer exact; blood/tokenizer exact
+r50k/forced_fallback: exact ids for 140 texts, 1960 fallbacks; blood/tokenizer exact; blood/tokenizer exact
+p50k/unicode_sweep: exact ids for 4572 texts; blood/tokenizer exact; blood/tokenizer exact
+p50k/forced_fallback: exact ids for 140 texts, 1960 fallbacks; blood/tokenizer exact; blood/tokenizer exact
+p50k_edit/unicode_sweep: exact ids for 4572 texts; blood/tokenizer exact; blood/tokenizer exact
+p50k_edit/forced_fallback: exact ids for 140 texts, 3360 fallbacks; blood/tokenizer exact; blood/tokenizer exact
+encoding/workload                 MiB |    magi cnt  tiktok cnt  bpeoai cnt |    magi enc  tiktok enc  bpeoai enc |    base cnt    base enc |   blood cnt   blood enc | speedup vs tiktoken / bpe-openai
+o200k/source_1MiB               0.208 |   216.3MiB/s    14.3MiB/s    36.3MiB/s |   221.7MiB/s    14.3MiB/s    34.9MiB/s |   242.6MiB/s   248.1MiB/s |   239.6MiB/s   240.1MiB/s | count 15.15x/5.96x encode 15.54x/6.35x
+o200k/source_48B_chunks         0.208 |   169.7MiB/s    12.8MiB/s    35.2MiB/s |   143.9MiB/s    12.8MiB/s    29.3MiB/s |   204.1MiB/s   183.0MiB/s |   203.7MiB/s   183.8MiB/s | count 13.26x/4.82x encode 11.25x/4.92x
+o200k/source_256B_chunks        0.208 |   200.6MiB/s    13.8MiB/s    36.0MiB/s |   192.0MiB/s    13.8MiB/s    33.4MiB/s |   222.5MiB/s   217.9MiB/s |   220.6MiB/s   211.3MiB/s | count 14.55x/5.57x encode 13.92x/5.74x
+o200k/multilingual              0.468 |   138.3MiB/s    28.6MiB/s    64.1MiB/s |   136.0MiB/s    28.6MiB/s    62.0MiB/s |   355.9MiB/s   341.5MiB/s |   355.1MiB/s   340.4MiB/s | count 4.84x/2.16x encode 4.76x/2.20x
+o200k/multilingual_varied       0.469 |    44.5MiB/s    17.4MiB/s    27.4MiB/s |    44.3MiB/s    17.4MiB/s    26.5MiB/s |    62.2MiB/s    61.3MiB/s |    61.8MiB/s    60.8MiB/s | count 2.56x/1.62x encode 2.55x/1.67x
+o200k/scanner_edges             0.262 |    50.4MiB/s    11.4MiB/s    27.8MiB/s |    43.2MiB/s    11.4MiB/s    23.2MiB/s |    61.2MiB/s    58.2MiB/s |    62.9MiB/s    58.1MiB/s | count 4.40x/1.81x encode 3.77x/1.87x
+o200k/long_runs                 1.678 |   643.5MiB/s     9.7MiB/s   109.9MiB/s |   639.0MiB/s     9.7MiB/s   103.4MiB/s |  3256.5MiB/s  2514.7MiB/s |  3380.1MiB/s  2533.2MiB/s | count 66.32x/5.85x encode 65.86x/6.18x
+o200k/long_unrepeated           0.680 |    48.2MiB/s     9.9MiB/s    29.9MiB/s |    48.0MiB/s     9.9MiB/s    29.6MiB/s |    63.4MiB/s    63.7MiB/s |    63.2MiB/s    63.8MiB/s | count 4.85x/1.61x encode 4.83x/1.62x
+o200k/random_cjk_ineligible     0.229 |   168.0MiB/s    14.9MiB/s    62.7MiB/s |   167.2MiB/s    14.9MiB/s    60.6MiB/s |   291.5MiB/s   292.7MiB/s |   294.9MiB/s   297.7MiB/s | count 11.25x/2.68x encode 11.19x/2.76x
+o200k/special_tokens            0.225 |   172.7MiB/s    13.6MiB/s           - |   176.0MiB/s    13.6MiB/s           - |   219.8MiB/s   220.6MiB/s |   217.5MiB/s   220.2MiB/s | count 12.67x encode 12.91x
+harmony/source_1MiB         exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as o200k, not timed
+harmony/source_48B_chunks   exact ids for 4542 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as o200k, not timed
+harmony/source_256B_chunks  exact ids for 852 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as o200k, not timed
+harmony/multilingual        exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as o200k, not timed
+harmony/multilingual_varied exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as o200k, not timed
+harmony/scanner_edges       exact ids for 20000 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as o200k, not timed
+harmony/long_runs           exact ids for 9 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as o200k, not timed
+harmony/long_unrepeated     exact ids for 131 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as o200k, not timed
+harmony/random_cjk_ineligible exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as o200k, not timed
+harmony/special_tokens          0.229 |   174.0MiB/s    14.8MiB/s           - |   177.3MiB/s    14.8MiB/s           - |   215.4MiB/s   221.0MiB/s |   221.2MiB/s   223.2MiB/s | count 11.75x encode 11.98x
+cl100k/source_1MiB              0.208 |   224.0MiB/s     8.5MiB/s    37.0MiB/s |   231.1MiB/s     8.5MiB/s    35.9MiB/s |   245.8MiB/s   244.1MiB/s |   243.8MiB/s   243.9MiB/s | count 26.34x/6.05x encode 27.18x/6.44x
+cl100k/source_48B_chunks        0.208 |   164.1MiB/s     7.6MiB/s    35.7MiB/s |   139.8MiB/s     7.6MiB/s    28.1MiB/s |   197.1MiB/s   181.2MiB/s |   197.8MiB/s   180.6MiB/s | count 21.66x/4.60x encode 18.45x/4.98x
+cl100k/source_256B_chunks       0.208 |   215.1MiB/s     8.2MiB/s    36.9MiB/s |   201.8MiB/s     8.2MiB/s    34.1MiB/s |   217.4MiB/s   210.9MiB/s |   215.3MiB/s   208.4MiB/s | count 26.08x/5.83x encode 24.47x/5.92x
+cl100k/multilingual             0.468 |   144.9MiB/s    18.5MiB/s    60.9MiB/s |   139.1MiB/s    18.5MiB/s    56.4MiB/s |   290.7MiB/s   279.9MiB/s |   296.1MiB/s   284.2MiB/s | count 7.83x/2.38x encode 7.52x/2.47x
+cl100k/multilingual_varied      0.469 |    57.6MiB/s    17.9MiB/s    35.2MiB/s |    56.4MiB/s    17.9MiB/s    33.5MiB/s |    79.9MiB/s    78.4MiB/s |    80.5MiB/s    78.6MiB/s | count 3.21x/1.64x encode 3.15x/1.69x
+cl100k/scanner_edges            0.262 |    56.0MiB/s     7.8MiB/s    28.3MiB/s |    47.3MiB/s     7.8MiB/s    23.9MiB/s |    68.8MiB/s    64.8MiB/s |    70.8MiB/s    65.3MiB/s | count 7.17x/1.98x encode 6.06x/1.98x
+cl100k/long_runs                1.678 |   664.5MiB/s    10.4MiB/s    79.7MiB/s |   655.8MiB/s    10.4MiB/s    76.2MiB/s |  3412.1MiB/s  2509.0MiB/s |  3344.2MiB/s  2422.9MiB/s | count 63.98x/8.34x encode 63.14x/8.61x
+cl100k/long_unrepeated          0.680 |    53.5MiB/s    10.6MiB/s    31.5MiB/s |    53.3MiB/s    10.6MiB/s    30.7MiB/s |    68.8MiB/s    68.9MiB/s |    68.7MiB/s    68.8MiB/s | count 5.06x/1.70x encode 5.03x/1.74x
+cl100k/random_cjk_ineligible     0.229 |    75.0MiB/s    14.8MiB/s    61.0MiB/s |    74.3MiB/s    14.8MiB/s    58.9MiB/s |   107.6MiB/s   108.2MiB/s |   111.1MiB/s   109.7MiB/s | count 5.07x/1.23x encode 5.02x/1.26x
+cl100k/special_tokens           0.225 |   201.2MiB/s     8.8MiB/s           - |   207.3MiB/s     8.8MiB/s           - |   211.1MiB/s   215.1MiB/s |   217.8MiB/s   212.2MiB/s | count 22.74x encode 23.43x
+r50k/source_1MiB                0.208 |   203.8MiB/s     8.2MiB/s           - |   188.2MiB/s     8.2MiB/s           - |   285.2MiB/s   272.7MiB/s |   269.8MiB/s   248.2MiB/s | count 24.88x encode 22.98x
+r50k/source_48B_chunks          0.208 |   152.8MiB/s     8.2MiB/s           - |   123.8MiB/s     8.2MiB/s           - |   180.4MiB/s   144.0MiB/s |   208.4MiB/s   171.8MiB/s | count 18.65x encode 15.11x
+r50k/source_256B_chunks         0.208 |   193.3MiB/s     8.6MiB/s           - |   178.4MiB/s     8.6MiB/s           - |   227.8MiB/s   208.2MiB/s |   212.9MiB/s   191.6MiB/s | count 22.54x encode 20.80x
+r50k/multilingual               0.468 |   142.4MiB/s    18.5MiB/s           - |   135.1MiB/s    18.5MiB/s           - |   301.7MiB/s   270.7MiB/s |   289.9MiB/s   251.3MiB/s | count 7.68x encode 7.29x
+r50k/multilingual_varied        0.469 |    65.1MiB/s    20.6MiB/s           - |    65.1MiB/s    20.6MiB/s           - |    92.6MiB/s    87.7MiB/s |    93.9MiB/s    87.7MiB/s | count 3.16x encode 3.16x
+r50k/scanner_edges              0.262 |    52.1MiB/s     7.2MiB/s           - |    47.9MiB/s     7.2MiB/s           - |    76.7MiB/s    67.4MiB/s |    79.0MiB/s    68.7MiB/s | count 7.22x encode 6.64x
+r50k/long_runs                  1.678 |   510.7MiB/s     3.3MiB/s           - |   210.4MiB/s     3.3MiB/s           - |  2693.9MiB/s  2425.7MiB/s |  2818.2MiB/s  1520.2MiB/s | count 155.47x encode 64.06x
+r50k/long_unrepeated            0.680 |    50.2MiB/s    13.5MiB/s           - |    49.6MiB/s    13.5MiB/s           - |    64.0MiB/s    63.9MiB/s |    60.6MiB/s    60.4MiB/s | count 3.72x encode 3.67x
+r50k/random_cjk_ineligible      0.229 |    72.4MiB/s    29.6MiB/s           - |    74.0MiB/s    29.6MiB/s           - |   105.5MiB/s   105.9MiB/s |   105.5MiB/s   101.9MiB/s | count 2.45x encode 2.50x
+r50k/special_tokens             0.224 |   187.3MiB/s     9.6MiB/s           - |   188.6MiB/s     9.6MiB/s           - |   202.5MiB/s   200.4MiB/s |   227.7MiB/s   222.6MiB/s | count 19.51x encode 19.65x
+p50k/source_1MiB                0.208 |   188.7MiB/s     9.1MiB/s           - |   193.0MiB/s     9.1MiB/s           - |   281.9MiB/s   271.5MiB/s |   287.5MiB/s   277.1MiB/s | count 20.81x encode 21.29x
+p50k/source_48B_chunks          0.208 |   144.9MiB/s     8.1MiB/s           - |   132.3MiB/s     8.1MiB/s           - |   188.9MiB/s   149.1MiB/s |   180.8MiB/s   163.5MiB/s | count 17.83x encode 16.27x
+p50k/source_256B_chunks         0.208 |   174.4MiB/s     8.8MiB/s           - |   170.1MiB/s     8.8MiB/s           - |   198.8MiB/s   185.7MiB/s |   210.4MiB/s   184.5MiB/s | count 19.81x encode 19.33x
+p50k/multilingual               0.468 |   141.9MiB/s    18.5MiB/s           - |   134.7MiB/s    18.5MiB/s           - |   286.1MiB/s   256.1MiB/s |   280.9MiB/s   259.3MiB/s | count 7.66x encode 7.27x
+p50k/multilingual_varied        0.469 |    66.9MiB/s    20.1MiB/s           - |    66.1MiB/s    20.1MiB/s           - |    94.5MiB/s    88.7MiB/s |    94.7MiB/s    89.2MiB/s | count 3.33x encode 3.29x
+p50k/scanner_edges              0.262 |    52.4MiB/s     6.8MiB/s           - |    42.2MiB/s     6.8MiB/s           - |    77.5MiB/s    65.7MiB/s |    77.1MiB/s    67.3MiB/s | count 7.68x encode 6.19x
+p50k/long_runs                  1.678 |   799.3MiB/s    10.0MiB/s           - |   770.6MiB/s    10.0MiB/s           - |  2892.7MiB/s  2409.0MiB/s |  2834.5MiB/s  2372.2MiB/s | count 79.93x encode 77.07x
+p50k/long_unrepeated            0.680 |    49.3MiB/s    13.6MiB/s           - |    48.4MiB/s    13.6MiB/s           - |    61.9MiB/s    62.2MiB/s |    61.2MiB/s    60.9MiB/s | count 3.62x encode 3.56x
+p50k/random_cjk_ineligible      0.229 |    74.5MiB/s    33.1MiB/s           - |    73.4MiB/s    33.1MiB/s           - |   104.1MiB/s   103.7MiB/s |   101.9MiB/s   102.8MiB/s | count 2.25x encode 2.22x
+p50k/special_tokens             0.224 |   168.9MiB/s     9.4MiB/s           - |   178.8MiB/s     9.4MiB/s           - |   194.6MiB/s   198.4MiB/s |   210.2MiB/s   201.7MiB/s | count 18.06x encode 19.11x
+p50k_edit/source_1MiB       exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as p50k, not timed
+p50k_edit/source_48B_chunks exact ids for 4542 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as p50k, not timed
+p50k_edit/source_256B_chunks exact ids for 852 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as p50k, not timed
+p50k_edit/multilingual      exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as p50k, not timed
+p50k_edit/multilingual_varied exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as p50k, not timed
+p50k_edit/scanner_edges     exact ids for 20000 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as p50k, not timed
+p50k_edit/long_runs         exact ids for 9 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as p50k, not timed
+p50k_edit/long_unrepeated   exact ids for 131 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as p50k, not timed
+p50k_edit/random_cjk_ineligible exact ids for 1 texts; blood/tokenizer exact; blood/tokenizer exact; same ordinary encoding as p50k, not timed
+p50k_edit/special_tokens        0.225 |   170.5MiB/s     9.3MiB/s           - |   174.2MiB/s     9.3MiB/s           - |   195.4MiB/s   200.9MiB/s |   187.2MiB/s   185.7MiB/s | count 18.37x encode 18.77x
+
+After host adapter split: focused repeat (bench r50k/long_runs), same environment
+r50k/long_runs                  1.678 |   690.0MiB/s    12.5MiB/s           - |   627.5MiB/s    12.5MiB/s           - |  2815.3MiB/s  2102.1MiB/s |  2710.4MiB/s  2200.5MiB/s | count 55.16x encode 50.17x

@@ -69,7 +69,8 @@ pub(super) fn compare(encoding: &Encoding, texts: &[String], mode: &str) -> Resu
     let mib = texts.iter().map(String::len).sum::<usize>() as f64 / (1 << 20) as f64;
     let mut columns = String::new();
     if let Some(path) = env::var_os("MAGI_TOKENIZER_BLOOD_BASELINE") {
-        columns.push_str(&run(path.as_ref(), encoding, mode, &input, mib, false)?);
+        let mapped = env::var_os("MAGI_TOKENIZER_BLOOD_BASELINE_MAPPED").is_some();
+        columns.push_str(&run(path.as_ref(), encoding, mode, &input, mib, mapped)?);
     }
     let mapped = env::var_os("MAGI_TOKENIZER_BLOOD_MAPPED").is_some();
     let exe = dir.join("tokenizer");

@@ -102,9 +102,10 @@ let count = m.count_ordinary("Hello, world!")
 The close operation can fail with `std.os.Errno`. Keep tokenizer, borrowed
 token bytes and worker calls inside mapping lifetime. No extra package
 permissions needed. Current `prepare` appends an optional `IDX1` section to
-MAGI4 files. It contains short-token ranks and lengths. Borrowed mode trusts
-these prepared indices. Older tables without this section rebuild indices
-at open. Existing MAGI4 readers stop at the last token offset. Extra storage:
+MAGI4 files. Borrowed mode trusts these indices. It copies 256 single-byte
+ranks (1 KiB) and reads two-byte ranks and token lengths directly from
+mapped bytes. Older tables without this section rebuild indices at open.
+Existing MAGI4 readers stop at the last token offset. Extra storage:
 263,172 bytes plus one byte per ordinary rank slot per vocabulary.
 
 ~~~sh
@@ -114,9 +115,11 @@ MAGI_TOKENIZER_BLOOD=blood MAGI_TOKENIZER_BLOOD_MAPPED=1 BLOOD_THREADS=4 \
   cargo run --release -p magi-tokenizer-bench -- verify
 ~~~
 
-The same variable selects mapped mode in `bench`. It does not change the
-baseline executable. Use `MAGI_TOKENIZER_BLOOD_BASELINE=blood/tokenizer`
-to check owned and mapped modes together.
+For both `verify` and `bench`, `MAGI_TOKENIZER_BLOOD_MAPPED` selects mapped
+mode for the current executable only. Set `MAGI_TOKENIZER_BLOOD_BASELINE=blood/tokenizer`
+to compare it with the same binary in owned mode. Set
+`MAGI_TOKENIZER_BLOOD_BASELINE_MAPPED=1` to map the baseline too.
+Unset either mapped flag to turn it off. Even `0` selects mapped mode.
 
 ## One large document
 
@@ -206,6 +209,40 @@ from 341.1 to 957.3 MiB/s for p50k. These results apply to repeated text,
 not arbitrary documents. Use filter `long_runs` with the command below.
 The baseline includes single-document support, but neither build uses
 parallel workers for these measurements.
+
+### Direct index reads and faster pair lookups
+
+[Release results and repeats](index-results.txt), Apple M5 Pro, macOS arm64.
+Compared with `09570a2`, mapped o200k open plus first count fell from 0.322
+to 0.168 ms. Peak resident memory fell from 3.50 to 2.59 MiB. Owned mode
+took 1.996 ms and 17.67 MiB. Rust with built-in tables took 0.023 ms and
+2.44 MiB. Medians of 11 fresh processes per mode, 13 tokens, excluding
+process launch. Filesystem cache was not flushed.
+
+The scanner now inlines character runs. Pair lookup checks for empty and
+terminal slots in one step after a miss. Both Blood builds used identical
+mapped tables. Serial encoding throughput in MiB/s, excluding startup:
+
+| Input | Previous Blood | New Blood | Rust |
+|---|---:|---:|---:|
+| o200k source | 222.3 | 233.5 | 219.9 |
+| cl100k source | 234.9 | 243.7 | 231.7 |
+| r50k source | 215.8 | 247.8 | 212.6 |
+| p50k source | 220.2 | 245.5 | 190.2 |
+| o200k varied multilingual | 50.1 | 56.8 | 44.4 |
+| o200k random CJK | 172.2 | 214.8 | 165.9 |
+| r50k long unrepeated | 49.3 | 53.8 | 49.7 |
+
+Source rows use `source_1MiB` with `src:bench/src` (0.208 MiB available).
+In separate runs, both mapped and owned Blood beat Rust and tiktoken-rs
+on all 42 timed rows for count and encode, and bpe-openai on all 18
+comparable rows. Against the previous build in the same mode, owned Blood
+improved on 42 of 42 rows and mapped Blood on 38 of 42 for each operation.
+Mapped results on repetitive
+inputs varied: o200k multilingual count fell 14% in the full run but only
+2% on repeat. r50k long-run encoding rose 8% then fell 8% on repeat.
+Both owned and mapped modes passed all 72 available verification cases.
+Private fixture and session workloads were unavailable.
 
 ### Mapped startup and random CJK
 

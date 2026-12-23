@@ -387,6 +387,21 @@ test "o200k lowercase runs preserve marks, case transitions and contractions" {
     }
 }
 
+test "pair zero distinguishes empty, displaced and terminal entries" {
+    let t = Tables { bits: 0, pairs_at: 0, offsets_at: 0, data_at: 0,
+        blob: std.bytes.Bytes.new(), single: [], double: [], lengths: [] }
+    t.blob.resize(16, 0)
+    assert table_rank(t, 0, 0) == NONE
+    t.blob.put_u64_le(0, 256)
+    assert table_rank(t, 0, 0) == 256
+    // A different pair at slot zero, followed by a displaced zero key.
+    t.blob.put_u64_le(0, (1 << 18) | 257)
+    t.blob.put_u64_le(8, STOP | 256)
+    assert table_rank(t, 0, 0) == 256
+    t.blob.put_u64_le(0, STOP | (1 << 18) | 257)
+    assert table_rank(t, 0, 0) == NONE
+}
+
 test "every prepared merge remains reachable through collision chains" {
     provide { std.sys.Host } {
         let encodings: Vec<Encoding> = [.O200kBase, .Cl100kBase, .R50kBase, .P50kBase]
@@ -469,10 +484,21 @@ test "borrowed vocabulary indices agree with owned indices including p50k gap" {
             let owned = Tokenizer.open("tables", e)?
             assert m.tables.blob.len() == 0
             assert m.tables.single == owned.tables.single
-            assert m.tables.double == owned.tables.double
-            assert m.tables.lengths == owned.tables.lengths
+            for i in 0..65536 { assert double_rank(m.tables, i) == owned.tables.double[i] }
+            assert std.bytes.eq(token_lengths(m.tables), owned.tables.lengths)
             let end = m.tables.data_at + std.bytes.load_u32_le(bytes, m.tables.data_at-4).to_u64()
             let legacy = Tokenizer.from_vocabulary("tables", e, bytes[..end])?
+            assert legacy.tables.index.is_none()
+            assert legacy.tables.double == owned.tables.double
+            assert legacy.tables.lengths == owned.tables.lengths
+            if bytes.len() == end + 4 + 1024 + DOUBLE_BYTES + owned.tables.lengths.len() {
+                assert m.tables.index.is_some()
+                assert m.tables.double.is_empty() && m.tables.lengths.is_empty()
+                let short = Tokenizer.from_vocabulary("tables", e, bytes[..bytes.len()-1])?
+                assert short.tables.index.is_none()
+                assert short.tables.lengths == owned.tables.lengths
+                assert short.tables.double == owned.tables.double
+            }
             let text = "Hello, 你好世界! <|endoftext|>"
             let ids = owned.encode_with_special_tokens(text)
             assert m.encode_with_special_tokens(text) == ids

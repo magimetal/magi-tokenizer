@@ -17,13 +17,14 @@ priv fn repeat_stride(b: [u8]) -> Option<u64> {
 // stride. Matching end AND id is the same stitch condition as in windows().
 priv fn repeat_seam(t: Tables, ids: [u32], stride: u64) -> Option<(u64, u64)> {
     let left: u64 = 0
-    let a = t.lengths[ids[0].to_u64()].to_u64() + stride
+    let lengths = token_lengths(t)
+    let a = lengths[ids[0].to_u64()].to_u64() + stride
     let b: u64 = 0
     for right in 0..ids.len() {
-        b += t.lengths[ids[right].to_u64()].to_u64()
+        b += lengths[ids[right].to_u64()].to_u64()
         while a < b {
             left += 1
-            a += t.lengths[ids[left].to_u64()].to_u64()
+            a += lengths[ids[left].to_u64()].to_u64()
         }
         if a == b && ids[left] == ids[right] { return .Some((left+1, right+1)) }
     }

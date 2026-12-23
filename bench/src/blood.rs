@@ -71,6 +71,13 @@ pub(super) fn compare(encoding: &Encoding, texts: &[String], mode: &str) -> Resu
         columns.push_str(&run(path.as_ref(), encoding, mode, &input, mib)?);
     }
     columns.push_str(&run(&dir.join("tokenizer"), encoding, mode, &input, mib)?);
+    if env::var_os("MAGI_TOKENIZER_BLOOD_BATCH").is_some() && matches!(mode, "ordinary" | "special") {
+        if mode == "ordinary" && texts.len() > 1 {
+            columns.push_str(&run(&dir.join("tokenizer"), encoding, "parallel", &input, mib)?);
+        } else {
+            columns.push_str("           -           - |");
+        }
+    }
     Ok(columns)
 }
 

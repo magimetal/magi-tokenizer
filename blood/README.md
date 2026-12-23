@@ -58,20 +58,40 @@ let text = m.decode(ids)
 * `token_bytes(id)` and `decode_bytes(ids)` return `.None` for unknown IDs. `decode(ids)` also rejects invalid UTF-8.
 * Read `m.encoding.ordinary_token_count()` and `m.special_tokens` (sorted `text`, `id` entries) instead of Rust module constants.
 
+## Parallel batches
+
+Use `m.encode_ordinary_batch(texts)` or `m.count_ordinary_batch(texts)` for
+independent documents. Both take `[str]`, preserve order and need `std.tasks.Tasks`.
+Provide `std.tasks.PoolTasks` once at program root. Workers borrow vocabulary
+tables. Each document gets its own output. Empty input returns an empty vector.
+Do not split one document into arbitrary chunks: token boundaries can change.
+
+To benchmark, add `BLOOD_THREADS=4 MAGI_TOKENIZER_BLOOD_BATCH=1` to the
+comparison command below. Batch columns apply only to multi-document ordinary
+workloads. Before timing, benchmark checks every document's IDs and count in
+input order. Timing includes dispatch, output allocation and disposal, not
+process startup or table loading.
+
+[Four-worker results](batch-results.txt): median 3.37× count and 2.56× encode
+versus updated serial Blood across 20 eligible workloads. For single-document
+random CJK, o200k encoding rose from 105.1 to 121.0 MiB/s versus commit
+`b5d1195`. Optional private fixtures were unavailable. Measurements use
+the machine and timing protocol below, not a parallel Rust comparison.
+
 ## Performance design
 
 * Lookup hits and two-byte misses bypass merge buffers. Up to 24 bytes,
-  shift adjacent ranks in small stack arrays. For 25–128 bytes, keep linked
-  token slots and reduce eight ranks at once with Blood SIMD. Each priority
-  packs rank above original slot number, so equal ranks select leftmost pair.
-  Refresh only blocks containing changed edges. Larger windows and fallback
-  still use the byte-only tournament.
+  shift adjacent ranks in small stack arrays. For 25–128 bytes, reduce eight
+  ranks at once with Blood SIMD. Each priority packs rank above original slot
+  number, so equal ranks select leftmost pair. Up to 64 initial parts fit in
+  one live-slot mask. Larger lists use links and refresh only blocks containing
+  changed edges. Larger windows and fallback use the byte-only tournament.
 * After a scalar prefix, scanner skips complete 16-byte lowercase ASCII or
   space blocks when those bytes belong to the same scanner alternative.
   Mixed blocks return to scalar handling. Window stitching reads one byte
   per token from a length index (one additional byte per ordinary ID).
 
-## Compare performance
+## Compare performance (original SIMD milestone, b5d1195)
 
 From repository root after build and preparation:
 

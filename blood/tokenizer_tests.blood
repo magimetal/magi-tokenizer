@@ -162,3 +162,23 @@ test "ASCII vector tails preserve Unicode and whitespace backtracking" {
         }
     }
 }
+
+test "parallel batches keep input order and isolation" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let encodings: Vec<Encoding> = [.O200kBase, .O200kHarmony, .Cl100kBase, .R50kBase, .P50kBase, .P50kEdit]
+        let texts: Vec<str> = ["", "foo", "bar", "<|endoftext|>", "😀", "\n", std.text.repeat("中文abc", 3000)]
+        for i in 0..257 { texts.push("$i: abc  中文") }
+        for e in encodings {
+            let m = Tokenizer.open("tables", e)?
+            assert m.count_ordinary_batch([]).is_empty()
+            assert m.encode_ordinary_batch([]).is_empty()
+            let ids = m.encode_ordinary_batch(texts)
+            let counts = m.count_ordinary_batch(texts)
+            assert ids.len() == texts.len() && counts.len() == texts.len()
+            for i in 0..texts.len() {
+                assert ids[i] == m.encode_ordinary(texts[i])
+                assert counts[i] == ids[i].len()
+            }
+        }
+    }
+}

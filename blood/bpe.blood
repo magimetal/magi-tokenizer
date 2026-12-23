@@ -115,6 +115,10 @@ priv fn linked(t: Tables, b: [u8], mut out: Vec<u32>, emit: bool) -> u64 {
             i += part.1
         }
     }
+    // Dense bytes use the tournament below. A multibyte window often
+    // collapses to <=64 parts with only a few edges. One live bit per
+    // part replaces two link arrays, and one vector scan finds each winner.
+    if n <= 64 { return compact(t, mut ids, mut keys, n, mut out, emit) }
     for i in 0..n {
         next[i] = (i+1).to_u8()
         if i > 0 { prev[i] = (i-1).to_u8() }
@@ -152,6 +156,45 @@ priv fn linked(t: Tables, b: [u8], mut out: Vec<u32>, emit: bool) -> u64 {
         while i < n {
             out.push(ids[i])
             i = next[i].to_u64()
+        }
+    }
+    count
+}
+
+priv fn compact(t: Tables, mut ids: [u32], mut keys: [u32], n: u64, mut out: Vec<u32>, emit: bool) -> u64 {
+    let live = std.u64.MAX >> (64 - n)
+    let count = n
+    loop {
+        let best = std.simd.u32x8.load_slice(keys, 0)
+        let j: u64 = 8
+        while j < n {
+            best = best.min(std.simd.u32x8.load_slice(keys, j))
+            j += 8
+        }
+        let winner = best.reduce_min()
+        if winner == NONE { break }
+        let i = (winner & 127).to_u64()
+        let id = winner >> 7
+        // Winning edge has a right neighbor, so i + 1 is at most 63.
+        let tail = live & (std.u64.MAX << (i + 1))
+        let removed = tail.trailing_zeros()
+        let rest = tail & (tail - 1)
+        live ^= tail ^ rest
+        ids[i] = id
+        keys[removed] = NONE
+        keys[i] = NONE
+        if rest != 0 { keys[i] = priority(table_rank(t, id, ids[rest.trailing_zeros()]), i) }
+        if i > 0 {
+            let before = live & ((1 << i) - 1)
+            let left = 63 - before.leading_zeros()
+            keys[left] = priority(table_rank(t, ids[left], id), left)
+        }
+        count -= 1
+    }
+    if emit {
+        while live != 0 {
+            out.push(ids[live.trailing_zeros()])
+            live &= live - 1
         }
     }
     count

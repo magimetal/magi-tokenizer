@@ -2,8 +2,16 @@ namespace magi
 
 // One length-prefixed request per workload. Validate every token and count
 // before timing. Neither host I/O nor setup runs inside a sample.
-priv fn batch(m: Tokenizer, texts: Vec<str>, special: bool, encode: bool) -> u64 {
+priv fn batch(m: Tokenizer, texts: Vec<str>, special: bool, encode: bool, parallel: bool) -> u64 needs { std.tasks.Tasks } {
     let total: u64 = 0
+    if parallel {
+        if encode {
+            for ids in m.encode_ordinary_batch(texts) { total += ids.len() }
+        } else {
+            for count in m.count_ordinary_batch(texts) { total += count }
+        }
+        return total
+    }
     for text in texts {
         if special {
             total += if encode { m.encode_with_special_tokens(text).len() } else { m.count_with_special_tokens(text) }
@@ -14,11 +22,11 @@ priv fn batch(m: Tokenizer, texts: Vec<str>, special: bool, encode: bool) -> u64
     total
 }
 
-priv fn measure(m: Tokenizer, texts: Vec<str>, special: bool, encode: bool, expected: u64) -> u64 needs { std.sys.Clock } fails { Malformed } {
+priv fn measure(m: Tokenizer, texts: Vec<str>, special: bool, encode: bool, parallel: bool, expected: u64) -> u64 needs { std.sys.Clock, std.tasks.Tasks } fails { Malformed } {
     let start = std.sys.Clock.now()
     let runs: u64 = 0
     while std.sys.Clock.now() - start < 150000000 {
-        let n = batch(m, texts, special, encode).black_box()
+        let n = batch(m, texts, special, encode, parallel).black_box()
         if n != expected { fail Malformed { at: n } }
         runs += 1
     }
@@ -61,7 +69,7 @@ priv fn verify_special(m: Tokenizer, mut r: std.bytes.Reader) fails { Malformed 
     }
 }
 
-priv fn benchmark(m: Tokenizer, input: [u8], mode: str) needs { std.sys.Clock, std.sys.Stdio } fails { Malformed, std.sys.IoError } {
+priv fn benchmark(m: Tokenizer, input: [u8], mode: str) needs { std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { Malformed, std.sys.IoError } {
     let r = std.bytes.Reader.new(input)
     let special = mode == "special"
     let texts: Vec<str> = []
@@ -99,12 +107,23 @@ priv fn benchmark(m: Tokenizer, input: [u8], mode: str) needs { std.sys.Clock, s
     if special { verify_special(m, mut r)? }
     if r.remaining() != 0 { fail Malformed { at: r.pos() } }
     if mode == "check" || mode == "fallback" { return }
+    let parallel = mode == "parallel"
+    if parallel {
+        let ids = m.encode_ordinary_batch(texts)
+        let sizes = m.count_ordinary_batch(texts)
+        if ids.len() != n || sizes.len() != n { fail Malformed { at: n } }
+        for i in 0..n {
+            if ids[i] != m.encode_ordinary(texts[i]) || sizes[i] != ids[i].len() {
+                fail Malformed { at: i }
+            }
+        }
+    }
     let counts: Vec<u64> = []
     let encodes: Vec<u64> = []
     for round in 0..5 {
         for offset in 0..2 {
             let encode = (round + offset) % 2 == 1
-            let elapsed = measure(m, texts, special, encode, total)?
+            let elapsed = measure(m, texts, special, encode, parallel, total)?
             if encode { encodes.push(elapsed) } else { counts.push(elapsed) }
         }
     }
@@ -133,7 +152,7 @@ pub fn main() -> u8 fails { std.sys.IoError, Malformed } {
         } else if args.len() == 4 && args[0] == "bench" {
             let m = Tokenizer.open(args[1], Encoding.parse(args[2])?)?
             let input = std.sys.Stdio.read_all_bytes(std.u64.MAX)?
-            benchmark(m, input, args[3])?
+            provide { std.tasks.PoolTasks } { benchmark(m, input, args[3])? }
         } else if args.len() == 3 && args[0] == "encode" {
             let m = Tokenizer.open(args[1], Encoding.parse(args[2])?)?
             let text = std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?

@@ -471,8 +471,13 @@ fn bench(filter: Option<&str>) -> Result<()> {
     } else {
         "   blood cnt   blood enc |"
     };
+    let batch = if !extra.is_empty() && env::var_os("MAGI_TOKENIZER_BLOOD_BATCH").is_some() {
+        "   batch cnt   batch enc |"
+    } else {
+        ""
+    };
     println!(
-        "{:<27} {:>9} | {:>11} {:>11} {:>11} | {:>11} {:>11} {:>11} |{extra} speedup vs tiktoken / bpe-openai",
+        "{:<27} {:>9} | {:>11} {:>11} {:>11} | {:>11} {:>11} {:>11} |{extra}{batch} speedup vs tiktoken / bpe-openai",
         "encoding/workload", "MiB", "magi cnt", "tiktok cnt", "bpeoai cnt", "magi enc", "tiktok enc", "bpeoai enc"
     );
     for encoding in &encodings() {

@@ -75,6 +75,11 @@ priv fn table_lookup(t: Tables, b: [u8]) -> u32 {
     }
 }
 
+// A marked pair slot was never passed during insertion. An unmatched
+// probe can stop here, even if the next slot is occupied. MAGI3 tables
+// have no flags and continue to probe until an empty slot.
+priv const STOP: u64 = 0x8000000000000000
+
 @inline(always)
 priv fn table_rank(t: Tables, left: u32, right: u32) -> u32 {
     let key = (left.to_u64() << 18) | right.to_u64()
@@ -82,20 +87,26 @@ priv fn table_rank(t: Tables, left: u32, right: u32) -> u32 {
     loop {
         let entry = std.bytes.load_u64_le(t.blob, t.pairs_at + i * 8)
         if entry == 0 { return NONE }
-        if entry >> 18 == key { return (entry & MASK).to_u32() }
+        if (entry & 0x7fffffffffffffff) >> 18 == key { return (entry & MASK).to_u32() }
+        if (entry & STOP) != 0 { return NONE }
         i = (i + 1) & ((2 << t.bits) - 1)
     }
 }
 
-priv fn insert(mut table: std.bytes.Bytes, base: u64, bits: u64, key: u64, entry: u64) {
+priv fn insert(mut table: std.bytes.Bytes, base: u64, bits: u64, key: u64, entry: u64, pair: bool) {
     let i = slot(key, bits)
     while std.bytes.load_u64_le(table, base + i * 8) != 0 {
+        if pair {
+            let at = base + i * 8
+            let prior = std.bytes.load_u64_le(table, at)
+            table.put_u64_le(at, prior & 0x7fffffffffffffff)
+        }
         i = (i + 1) & ((1 << bits) - 1)
     }
-    table.put_u64_le(base + i * 8, entry)
+    table.put_u64_le(base + i * 8, if pair { entry | STOP } else { entry })
 }
 
-// Generation and loading use the same MAGI3 section boundaries.
+// Generation and loading use the same MAGI3 and MAGI4 section boundaries.
 priv fn Tables.empty(s: Spec) -> Tables {
     let n: u64 = 8 << s.bits
     let end = s.count + (if s.name == "p50k_base" { 1 } else { 0 })
@@ -135,7 +146,7 @@ priv fn generate(s: Spec, source: str) -> Vec<u8> fails { Malformed } {
         index_short(mut t, id.to_u32(), b)
         if b.len() > 2 {
             let key = fingerprint(b)
-            insert(mut t.blob, VOCAB_AT, s.bits, key, vocab_tag(key, b.len()) | id)
+            insert(mut t.blob, VOCAB_AT, s.bits, key, vocab_tag(key, b.len()) | id, false)
         }
         id += 1
     }
@@ -153,14 +164,14 @@ priv fn generate(s: Spec, source: str) -> Vec<u8> fails { Malformed } {
             let right = table_lookup(t, b[j..])
             if right == NONE { continue }
             let key = (left.to_u64() << 18) | right.to_u64()
-            insert(mut pair_table, 0, s.bits + 1, key, (key << 18) | i)
+            insert(mut pair_table, 0, s.bits + 1, key, (key << 18) | i, true)
             pairs += 1
         }
     }
     if pairs != s.pairs { fail Malformed { at: pairs } }
     t.blob.copy_from_slice(t.pairs_at, pair_table, 0, pair_table.len())
     let header = std.bytes.Bytes.new()
-    header.push_str("MAGI3")
+    header.push_str("MAGI4")
     write_premerged(t, id, mut header)
     t.blob.copy_from_slice(0, header, 0, VOCAB_AT)
     std.bytes.Bytes.into_vec(std.mem.take(mut t.blob))
@@ -168,22 +179,43 @@ priv fn generate(s: Spec, source: str) -> Vec<u8> fails { Malformed } {
 
 priv fn load_tables(encoding: Encoding, move b: Vec<u8>) -> Tables fails { Malformed } {
     let t = Tables.empty(spec(encoding))
-    if b.len() < t.data_at || !std.bytes.eq(b[..5], "MAGI3") { fail Malformed { at: 0 } }
+    if b.len() < t.data_at || (!std.bytes.eq(b[..5], "MAGI3") && !std.bytes.eq(b[..5], "MAGI4")) {
+        fail Malformed { at: 0 }
+    }
     t.blob = std.bytes.Bytes.from_vec(move b)
     let data = t.blob.view_range(t.data_at, t.blob.len())
     let end = encoding.ordinary_token_count() + (if encoding == .P50kBase || encoding == .P50kEdit { 1 } else { 0 })
-    t.lengths = Vec.with_capacity(end)
+    t.lengths = Vec.filled(end, 0)
     if std.bytes.load_u32_le(t.blob, t.offsets_at) != 0 { fail Malformed { at: 0 } }
     let a: u64 = 0
-    for i in 0..end {
+    let i: u64 = 0
+    // Eight adjacent offset differences at once. Fast path only for
+    // lengths 3..128: shorter entries need scalar indexing below.
+    // MAGI3 header starts with ASCII MAGI. Use scalar little-endian
+    // reads if native vector loads would reverse those bytes.
+    let little = std.simd.u32x8.load(t.blob, 0).lane(0) == 0x4947414d
+    while i < end {
+        if little && i + 8 <= end {
+            let at = t.offsets_at + i * 4
+            let lo = std.simd.u32x8.load(t.blob, at)
+            let hi = std.simd.u32x8.load(t.blob, at + 4)
+            let lens = hi.wrapping_sub(lo)
+            if lens.reduce_min() >= 3 && lens.reduce_max() <= 128 && hi.lane(7).to_u64() <= data.len() {
+                for j in 0..8 { t.lengths[i+j] = lens.lane(j).to_u8() }
+                a = hi.lane(7).to_u64()
+                i += 8
+                continue
+            }
+        }
         let z = std.bytes.load_u32_le(t.blob, t.offsets_at + (i+1) * 4).to_u64()
         if z < a || z > data.len() || z - a > 128 { fail Malformed { at: i } }
-        t.lengths.push((z-a).to_u8())
+        t.lengths[i] = (z-a).to_u8()
         if z - a == 1 { t.single[data[a].to_u64()] = i.to_u32() }
         if z - a == 2 {
             t.double[data[a].to_u64() * 256 + data[a+1].to_u64()] = i.to_u32()
         }
         a = z
+        i += 1
     }
     t
 }

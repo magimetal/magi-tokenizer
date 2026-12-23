@@ -25,10 +25,15 @@ priv fn write_premerged(t: Tables, end: u64, mut out: std.bytes.Bytes) {
     let right: Map<u32, u32> = Map.new()
     let joins: Vec<u32> = Vec.filled(4096, NONE)
     let chars: Vec<u32> = Vec.filled(65536, NONE)
+    let suffix: Vec<u32> = Vec.filled(4096, NONE)
     for i in 0..end {
         let id = i.to_u32()
         let b = table_bytes(t, id)
         if b.len() < 2 { continue }
+        if (b[0] & 192) == 128 && (b[1] & 192) == 128 {
+            let at = crossing(b[0], b[1])
+            if suffix[at] == NONE { suffix[at] = id }
+        }
         if (b[0] & 192) == 128 && b[1] >= 192 {
             let at = crossing(b[0], b[1])
             if joins[at] == NONE { joins[at] = id }
@@ -54,6 +59,19 @@ priv fn write_premerged(t: Tables, end: u64, mut out: std.bytes.Bytes) {
             let cp = scalar(b, 0, b.len())
             chars[cp] = id
         }
+    }
+    // If a three-byte scalar cannot start complete, try just its first
+    // two bytes. Neither byte can participate in a cheaper crossing:
+    // left records tokens ending with the lead after a continuation;
+    // suffix records tokens starting with both continuation bytes.
+    for cp in 2048..65536 {
+        if chars[cp] != NONE { continue }
+        let lead = 224 | (cp >> 12)
+        let second = 128 | ((cp >> 6) & 63)
+        let rank = t.double[lead * 256 + second]
+        if rank == NONE || suffix[cp & 4095] <= rank { continue }
+        let prior = left.get((256 + lead).to_u32()) ?? NONE
+        if prior > rank { chars[cp] = rank | 0x40000 }
     }
     for id in chars { out.push_u32_le(id) }
     for rank in joins { out.push_u32_le(rank) }
@@ -85,6 +103,7 @@ priv fn premerged(t: Tables, b: [u8], i: u64) -> (u32, u64) {
     }
     let id = std.bytes.load_u32_le(t.blob, 5 + cp * 4)
     if id == NONE { return (NONE, 1) }
+    if (id & 0x40000) != 0 { return (id & 0x3ffff, 2) }
     if next < b.len() {
         let at = 65536 + crossing(b[next-1], b[next])
         if std.bytes.load_u32_le(t.blob, 5 + at * 4) < id { return (NONE, 1) }

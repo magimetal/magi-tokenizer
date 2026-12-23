@@ -386,3 +386,72 @@ test "o200k lowercase runs preserve marks, case transitions and contractions" {
         }
     }
 }
+
+test "every prepared merge remains reachable through collision chains" {
+    provide { std.sys.Host } {
+        let encodings: Vec<Encoding> = [.O200kBase, .Cl100kBase, .R50kBase, .P50kBase]
+        for e in encodings {
+            let m = Tokenizer.open("tables", e)?
+            let t = m.tables
+            let pairs: u64 = 0
+            for i in 0..t.lengths.len() {
+                let b = table_bytes(t, i.to_u32())
+                if b.len() < 2 { continue }
+                for j in 1..b.len() {
+                    let left = table_lookup(t, b[..j])
+                    let right = table_lookup(t, b[j..])
+                    if left == NONE || right == NONE { continue }
+                    assert table_rank(t, left, right) == i.to_u32()
+                    pairs += 1
+                }
+            }
+            assert pairs == spec(e).pairs
+        }
+    }
+}
+
+test "three-byte prefix guards match byte-only merges across neighbors" {
+    provide { std.sys.Host } {
+        let encodings: Vec<Encoding> = [.O200kBase, .Cl100kBase, .R50kBase, .P50kBase]
+        for e in encodings {
+            let m = Tokenizer.open("tables", e)?
+            let got: Vec<u32> = []
+            let want: Vec<u32> = []
+            for cp in 2048..65536 {
+                if cp >= 0xd800 && cp < 0xe000 { continue }
+                let b: Vec<u8> = [228,189,160, (224 | (cp >> 12)).to_u8(),
+                    (128 | ((cp >> 6) & 63)).to_u8(), (128 | (cp & 63)).to_u8(),
+                    230,151,165]
+                want.clear()
+                got.clear()
+                let n = whole(m.tables, b, mut want, true)
+                assert shifting(m.tables, b, mut got, true) == n
+                assert got == want
+                got.clear()
+                assert linked(m.tables, b, mut got, true) == n
+                assert got == want
+            }
+        }
+    }
+}
+
+test "vector length loading rejects invalid interior offsets at first bad rank" {
+    provide { std.sys.Host } {
+        let model = Tokenizer.open("tables", .R50kBase)?
+        let layout = model.tables
+        for bad in [11u32, 141] {
+            let blob = std.bytes.Bytes.new()
+            blob.push_str("MAGI4")
+            blob.resize(layout.data_at + 256, 0)
+            for i in 0..=8 { blob.put_u32_le(layout.offsets_at + 4*i, (3*i).to_u32()) }
+            blob.put_u32_le(layout.offsets_at + 20, bad)
+            let _table = load_tables(.R50kBase, std.bytes.Bytes.into_vec(move blob)) catch {
+                Malformed { at } => {
+                    assert at == 4
+                    continue
+                }
+            }
+            assert false
+        }
+    }
+}

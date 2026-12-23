@@ -17,14 +17,14 @@ printf %s 'Hello, world!' | blood/tokenizer encode blood/tables o200k_base
 # [13225,11,2375,0]
 ```
 
-**Upgrading from MAGI2:** rebuild executable and rerun preparation. MAGI3
-stores all bytes of 3–5 byte keys alongside token IDs. Longer keys still
-require byte comparison. Old files fail the format check.
+**Table compatibility:** Current build reads MAGI3 and MAGI4. Run `prepare`
+to enable new merge optimizations. Older executables reject MAGI4. Keep
+separate table directories when comparing builds. Rebuild MAGI2 files.
 
 Run `prepare` before tests and after changing vocabulary data, Unicode tables,
 or table format. It reads four `assets/*.tiktoken` files and numeric Unicode 16
 arrays from `src/unicode_classes.rs`. It checks rank order, token lengths, ordinary
-counts, and merge-pair counts. Only use trusted table files produced by this build.
+counts, and merge-pair counts. Use only trusted tables from compatible builds.
 For deployment, copy executable, `tables/unicode.bin`, and required vocabulary
 files. See [NOTICE](../NOTICE) and [LICENSE](../LICENSE) for attribution and terms.
 
@@ -146,6 +146,33 @@ from 341.1 to 957.3 MiB/s for p50k. These results apply to repeated text,
 not arbitrary documents. Use filter `long_runs` with the command below.
 The baseline includes single-document support, but neither build uses
 parallel workers for these measurements.
+
+### Startup and low-reuse text
+
+[Release results](startup-prefix-results.txt) compare serial Blood against
+`421c779` on Apple M5 Pro. Median o200k open plus first count fell from
+2.348 to 2.120 ms across 11 fresh processes. Rust took 0.023 ms with
+built-in tables. Blood still reads prepared files at startup. Loading
+checks eight offset differences together and uses scalar checks for
+short tokens, invalid offsets, remaining entries and non-native byte order.
+
+MAGI4 uses spare bits in existing tables. During pair insertion, each
+occupied slot passed by a collision loses its stop flag. A lookup can
+stop on a mismatch at any slot that retains this flag. For three-byte
+scalars that cannot start as complete tokens, preparation also checks
+whether the first two bytes can merge before either neighbor intervenes.
+Fallback still starts from individual bytes.
+
+Serial encoding, MiB/s (before → after):
+
+| Input | o200k | cl100k | r50k | p50k |
+|---|---:|---:|---:|---:|
+| Varied synthetic words, repeat | 44.2 → 50.7 | 51.8 → 63.4 | 64.4 → 74.0 | 66.5 → 75.6 |
+| Random CJK, one long piece | 129.3 → 133.7 | 66.9 → 82.9 | 76.1 → 80.3 | 74.7 → 81.6 |
+
+Varied row uses repeat run after unusually low cl100k throughput. Report
+retains both runs. Source results varied: cl100k 256-byte chunks fell
+from 202.4 to 199.3 MiB/s on repeat. Private inputs unavailable.
 
 ### Source code and whole-piece fallback
 

@@ -123,6 +123,7 @@ priv fn letters(classes: [u8], b: [u8], start: u64, first: Atom) -> (u64, u64) {
     (0, 0)
 }
 
+@inline(always)
 priv fn whitespace(p: Pattern, classes: [u8], b: [u8], start: u64) -> u64 {
     let i = start
     let last = i
@@ -144,22 +145,28 @@ priv fn whitespace(p: Pattern, classes: [u8], b: [u8], start: u64) -> u64 {
     if last == start || i == b.len() { i } else { last }
 }
 
+// In the R pattern a single space can prefix any non-whitespace run.
+// Only an unprefixed apostrophe can start a contraction. Resolve the
+// prefix before the run so both cases share the same scan loop.
+@inline(always)
+priv fn r_boundary(classes: [u8], b: [u8], i: u64) -> u64 {
+    let start = i
+    if b[i] == 32 {
+        start += 1
+    } else if b[i] == 39 {
+        let end = contraction(b, i, true)
+        if end != i { return end }
+    }
+    let first = atom(classes, b, start)
+    if first.base() <= 2 { return run(classes, b, first.end, first.base()) }
+    whitespace(.R, classes, b, i)
+}
+
 @inline(always)
 priv fn boundary(p: Pattern, classes: [u8], b: [u8], i: u64) -> u64 {
+    if p == .R { return r_boundary(classes, b, i) }
     let a = atom(classes, b, i)
     let base = a.base()
-    if p == .R {
-        if base == 0 {
-            let end = contraction(b, i, true)
-            if end > i { return end }
-        }
-        if base <= 2 { return run(classes, b, a.end, base) }
-        if b[i] == 32 {
-            let next = atom(classes, b, a.end)
-            if next.base() <= 2 { return run(classes, b, next.end, next.base()) }
-        }
-        return whitespace(p, classes, b, i)
-    }
     if base == 2 {
         let end = a.end
         for j in 0..2 {

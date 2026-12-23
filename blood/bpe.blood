@@ -226,22 +226,32 @@ priv fn compact(t: Tables, mut ids: [u32], mut keys: [u32], n: u64, mut out: Vec
     count
 }
 
-// Fallback needs full-width positions, but links never span more than
-// one token (128 bytes). Store distance to previous token above current
-// token's 18-bit ID. Forward distance comes from token lengths.
-// Each 16-byte block selects its leftmost minimum with two SIMD loads.
-// Only block winners enter the tree, keeping scratch near 9 bytes/byte.
+// Each live position has a 16-bit token suffix and a 32-bit key:
+// edge rank (18), slot within its block (4), previous token length (8),
+// and high token bits (2). Metadata below the slot never breaks a tie.
+// All 18 rank bits set means no edge. The tree keeps full-width positions.
 @inline(always)
 priv fn fallback_key(rank: u32, pos: u64) -> u32 {
-    if rank == NONE { NONE } else { (rank << 4) | (pos & 15).to_u32() }
+    (rank << 14) | ((pos & 15).to_u32() << 10)
 }
+
+@inline(always)
+priv fn part_id(parts: [u16], keys: [u32], i: u64) -> u32 {
+    ((keys[i] & 3) << 16) | parts[i].to_u32()
+}
+
+// Store rank with position when both fit. Very large pieces keep full
+// indices and fetch ranks indirectly. Both compare absolute positions.
+priv const POSITION: u64 = (1 << 46) - 1
 
 @inline(always)
 priv fn block_winner(keys: [u32], block: u64) -> u64 {
     let i = block * 16
     let lo = std.simd.u32x8.load_slice(keys, i)
     let hi = std.simd.u32x8.load_slice(keys, i+8)
-    i + (lo.min(hi).reduce_min() & 15).to_u64()
+    let best = lo.min(hi).reduce_min()
+    let pos = i + ((best >> 10) & 15).to_u64()
+    if keys.len() > POSITION { pos } else { ((best >> 14).to_u64() << 46) | pos }
 }
 
 // Blocks need not be a power of two. Compare absolute positions on ties.
@@ -249,14 +259,24 @@ priv fn block_winner(keys: [u32], block: u64) -> u64 {
 priv fn winner(keys: [u32], tree: [u64], i: u64) -> u64 {
     let a = tree[i*2]
     let b = tree[i*2+1]
-    let x = keys[a] >> 4
-    let y = keys[b] >> 4
+    if keys.len() <= POSITION { return std.num.min(a, b) }
+    let x = keys[a] >> 14
+    let y = keys[b] >> 14
     if x < y || (x == y && a < b) { a } else { b }
 }
 
 priv fn update(keys: [u32], mut tree: Vec<u64>, block: u64) {
     let i = tree.len() / 2 + block
-    tree[i] = block_winner(keys, block)
+    let best = block_winner(keys, block)
+    tree[i] = best
+    if keys.len() <= POSITION {
+        while i > 1 {
+            best = std.num.min(best, tree[i ^ 1])
+            i /= 2
+            tree[i] = best
+        }
+        return
+    }
     while i > 1 {
         i /= 2
         tree[i] = winner(keys, tree, i)
@@ -269,13 +289,15 @@ priv fn whole(t: Tables, b: [u8], mut out: Vec<u32>, emit: bool) -> u64 {
     let n = b.len()
     if n == 0 { return 0 }
     let blocks = (n + 15) / 16
-    let parts: Vec<u32> = Vec.with_capacity(n)
+    let parts: Vec<u16> = Vec.with_capacity(n)
     let keys: Vec<u32> = Vec.filled(blocks * 16, NONE)
     let tree: Vec<u64> = Vec.filled(blocks * 2, 0)
     for i in 0..n {
         let x = b[i].to_u64()
-        parts.push(t.single[x] | (1 << 18))
-        if i + 1 < n { keys[i] = fallback_key(double_rank(t, 256 * x + b[i+1].to_u64()), i) }
+        let single = t.single[x]
+        parts.push((single & 0xffff).to_u16())
+        let rank = if i + 1 < n { double_rank(t, 256 * x + b[i+1].to_u64()) } else { NONE }
+        keys[i] = fallback_key(rank, i) | 4 | (single >> 16)
     }
     for j in 0..blocks { tree[blocks+j] = block_winner(keys, j) }
     let parent = blocks
@@ -285,23 +307,26 @@ priv fn whole(t: Tables, b: [u8], mut out: Vec<u32>, emit: bool) -> u64 {
     }
     let count = n
     while count > 1 {
-        let i = tree[1]
-        if keys[i] == NONE { break }
-        let id = keys[i] >> 4
-        let removed = i + lengths[(parts[i] & 0x3ffff).to_u64()].to_u64()
+        let i = if keys.len() <= POSITION { tree[1] & POSITION } else { tree[1] }
+        let id = keys[i] >> 14
+        if id == 0x3ffff { break }
+        let removed = i + lengths[part_id(parts, keys, i).to_u64()].to_u64()
         let len = lengths[id.to_u64()]
         let right = i + len.to_u64()
-        parts[i] = (parts[i] & 0xfffc0000) | id
+        parts[i] = (id & 0xffff).to_u16()
+        let prev = keys[i] & 0x3fc
         keys[removed] = NONE
-        keys[i] = NONE
+        let edge = NONE
         if right < n {
-            let next = parts[right] & 0x3ffff
-            parts[right] = (len.to_u32() << 18) | next
-            keys[i] = fallback_key(pair_rank(t, bytes, id, next), i)
+            let next = part_id(parts, keys, right)
+            keys[right] = (keys[right] & 0xfffffc03) | (len.to_u32() << 2)
+            edge = pair_rank(t, bytes, id, next)
         }
+        keys[i] = fallback_key(edge, i) | prev | (id >> 16)
         if i > 0 {
-            let left = i - (parts[i] >> 18).to_u64()
-            keys[left] = fallback_key(pair_rank(t, bytes, parts[left] & 0x3ffff, id), left)
+            let left = i - (prev >> 2).to_u64()
+            let rank = pair_rank(t, bytes, part_id(parts, keys, left), id)
+            keys[left] = fallback_key(rank, left) | (keys[left] & 1023)
             if left / 16 != i / 16 { update(keys, mut tree, left / 16) }
         }
         if removed / 16 != i / 16 { update(keys, mut tree, removed / 16) }
@@ -311,7 +336,7 @@ priv fn whole(t: Tables, b: [u8], mut out: Vec<u32>, emit: bool) -> u64 {
     if emit {
         let i: u64 = 0
         while i < n {
-            let id = parts[i] & 0x3ffff
+            let id = part_id(parts, keys, i)
             out.push(id)
             i += lengths[id.to_u64()].to_u64()
         }
@@ -320,8 +345,6 @@ priv fn whole(t: Tables, b: [u8], mut out: Vec<u32>, emit: bool) -> u64 {
 }
 
 priv struct Window { start: u64 = 0, end: u64 = 0, ids: Vec<u32> = [] }
-@derive(Copy)
-priv struct Pending { id: u32, end: u64 }
 
 // Sample ends for the slot only. merge_window verifies the entire span.
 @inline(always)
@@ -346,34 +369,70 @@ priv fn merge_window(t: Tables, b: [u8], mut w: Window, start: u64, end: u64) {
 
 // Stitch at a token with identical id and absolute end in both encodings.
 // An unsuccessful attempt leaves the pending suffix untouched.
-priv fn stitch(t: Tables, w: Window, mut pending: Vec<Pending>, first: u64) -> bool {
-    let lengths = token_lengths(t)
-    let i = first
-    let matched = w.start == 0
-    if matched { pending.clear() }
-    let end = w.start
-    for id in w.ids {
-        end += lengths[id.to_u64()].to_u64()
-        if !matched {
-            while i < pending.len() && pending[i].end < end { i += 1 }
-            if i == pending.len() { return false }
-            if pending[i].end == end && pending[i].id == id {
-                matched = true
-                pending.truncate(i)
-            }
-        }
-        if matched { pending.push(Pending { id, end }) }
+priv fn stitch(lengths: [u8], w: Window, mut pending: Vec<u32>, first: u64) -> bool {
+    if w.start == 0 {
+        pending.truncate(first)
+        pending.append_copy(w.ids)
+        return true
     }
-    matched
+    // Both cursors start at the same byte. Only walk lengths until the
+    // first shared token. A match at j == 0 permits one bulk copy.
+    let i = first
+    let old = w.start
+    let end = w.start
+    for j in 0..w.ids.len() {
+        let id = w.ids[j]
+        end += lengths[id.to_u64()].to_u64()
+        while old < end {
+            if i == pending.len() { return false }
+            old += lengths[pending[i].to_u64()].to_u64()
+            i += 1
+        }
+        if old == end && pending[i-1] == id {
+            if j == 0 {
+                pending.truncate(i-1)
+                pending.append_copy(w.ids)
+            } else {
+                pending.truncate(i)
+                for k in j+1..w.ids.len() { pending.push(w.ids[k]) }
+            }
+            return true
+        }
+    }
+    false
 }
 
 @derive(Copy)
 pub struct Harness { fail_after_stitches: Option<u64> = .None, fallback_pieces: u64 = 0 }
 
+priv struct WindowScratch { cache: Vec<Window> = [], pending: Vec<u32> = [] }
+
 priv fn windows(t: Tables, b: [u8], mut out: Vec<u32>, emit: bool, h: Harness) -> Option<u64> {
-    let cache = Vec.filled(16, Window {})
-    let pending: Vec<Pending> = []
-    let committed: u64 = 0
+    let scratch = WindowScratch {}
+    merge_windows(t, b, mut out, emit, h, mut scratch)
+}
+
+// Reuse window allocations across pieces of one document. The offsets
+// refer to the current piece only, so reset them before any comparison.
+priv fn merge_windows(t: Tables, b: [u8], mut out: Vec<u32>, emit: bool, h: Harness, mut scratch: WindowScratch) -> Option<u64> {
+    if scratch.cache.is_empty() {
+        scratch.cache = Vec.filled(16, Window {})
+    } else {
+        for w in mut scratch.cache {
+            w.start = 0
+            w.end = 0
+        }
+    }
+    // While emitting, the output itself is the pending suffix. The
+    // caller rolls it back to its saved length on a failed attempt.
+    if emit { return stitch_windows(t, b, mut out, false, h, mut scratch.cache) }
+    scratch.pending.clear()
+    stitch_windows(t, b, mut scratch.pending, true, h, mut scratch.cache)
+}
+
+priv fn stitch_windows(t: Tables, b: [u8], mut pending: Vec<u32>, discard: bool, h: Harness, mut cache: Vec<Window>) -> Option<u64> {
+    let base = pending.len()
+    let lengths = token_lengths(t)
     let count: u64 = 0
     let done: u64 = 0
     let size: u64 = 128
@@ -381,31 +440,26 @@ priv fn windows(t: Tables, b: [u8], mut out: Vec<u32>, emit: bool, h: Harness) -
     while done < b.len() {
         if h.fail_after_stitches is .Some(limit) && stitches >= limit { return .None }
         let first = pending.len()
-        while first > 0 && pending[first-1].end + size / 8 > done { first -= 1 }
-        let start = if first == 0 { committed } else { pending[first-1].end }
+        let start = done
+        while first > base && done - start < size / 8 {
+            first -= 1
+            start -= lengths[pending[first].to_u64()].to_u64()
+        }
         let end = std.num.min(start + size, b.len())
         if end > done {
             let idx = window_slot(b[start..end])
             merge_window(t, b, mut cache[idx], start, end)
-            if stitch(t, cache[idx], mut pending, first) {
+            if stitch(lengths, cache[idx], mut pending, first) {
                 done = end
                 stitches += 1
                 size = 128
-                // Maximum overlap (512) plus one maximum-length token (128).
-                if pending.len() >= 4096 {
-                    let n: u64 = 0
-                    while n < pending.len() && pending[n].end + 640 <= done {
-                        if emit { out.push(pending[n].id) }
-                        committed = pending[n].end
-                        n += 1
-                    }
+                // Keep 640 tokens, covering at least the maximum overlap
+                // (512 bytes) and one maximum-length token (128 bytes).
+                if discard && pending.len() >= 4096 {
+                    let n = pending.len() - 640
                     count += n
-                    let keep = pending.len() - n
-                    // At most 640 tokens remain after each 4096-token batch.
-                    if n >= keep {
-                        pending.copy_within(0, n, keep)
-                        pending.truncate(keep)
-                    }
+                    pending.copy_within(0, n, 640)
+                    pending.truncate(640)
                 }
                 continue
             }
@@ -413,10 +467,7 @@ priv fn windows(t: Tables, b: [u8], mut out: Vec<u32>, emit: bool, h: Harness) -
         if size >= 4096 { return .None }
         size *= 2
     }
-    if emit {
-        for token in pending { out.push(token.id) }
-    }
-    .Some(count + pending.len())
+    .Some(count + pending.len() - base)
 }
 
 // Local to one ordinary segment. Store positions, not views: output may
@@ -446,17 +497,51 @@ priv fn cached_merge(t: Tables, b: [u8], start: u64, end: u64, mut cache: Vec<Pi
 }
 
 priv fn ordinary(m: Tokenizer, b: [u8], mut out: Vec<u32>, emit: bool, mut h: Harness) -> u64 {
+    // Pick the scanner once per segment so its inner loop can specialize.
+    match m.scanner.pattern {
+        .R => segment(m, .R, b, mut out, emit, mut h),
+        .Cl => segment(m, .Cl, b, mut out, emit, mut h),
+        .O => segment(m, .O, b, mut out, emit, mut h),
+    }
+}
+
+@inline(never)
+priv fn digit_groups(t: Tables, b: [u8], start: u64, mut out: Vec<u32>, emit: bool) -> u64 {
+    let i = start
+    // Both non-R patterns consume up to three numeric scalars. Use 15
+    // of 16 verified ASCII digits so the next boundary always has input.
+    // Stop before a missing triple or a tail that might join Unicode.
+    while i + 16 <= b.len() && std.simd.u8x16.load_slice(b, i).in_range('0', '9').all() {
+        for j in 0..5 {
+            let id = table_lookup(t, b[i..i+3])
+            if id == NONE { return i }
+            if emit { out.push(id) }
+            i += 3
+        }
+    }
+    i
+}
+
+@inline(always)
+priv fn segment(m: Tokenizer, pattern: Pattern, b: [u8], mut out: Vec<u32>, emit: bool, mut h: Harness) -> u64 {
     let i: u64 = 0
     let count: u64 = 0
     let cache: Vec<PieceHit> = []
+    let scratch = WindowScratch {}
     while i < b.len() {
-        let end = boundary(m.scanner.pattern, m.scanner.classes, b, i)
+        let end = boundary(pattern, m.scanner.classes, b, i)
         let piece = b[i..end]
         if piece.len() <= 128 {
             let id = table_lookup(m.tables, piece)
             if id != NONE {
                 if emit { out.push(id) }
                 count += 1
+                if pattern != .R && piece.len() == 3 && piece[0] >= '0' && piece[0] <= '9' && end + 16 <= b.len() {
+                    let next = digit_groups(m.tables, b, end, mut out, emit)
+                    count += (next - end) / 3
+                    i = next
+                    continue
+                }
             } else if b.len() >= 8192 && piece.len() >= 4 {
                 count += cached_merge(m.tables, b, i, end, mut cache, mut out, emit)
             } else {
@@ -472,7 +557,7 @@ priv fn ordinary(m: Tokenizer, b: [u8], mut out: Vec<u32>, emit: bool, mut h: Ha
                 }
             }
             let saved = out.len()
-            if windows(m.tables, piece, mut out, emit, h) is .Some(n) {
+            if merge_windows(m.tables, piece, mut out, emit, h, mut scratch) is .Some(n) {
                 count += n
             } else {
                 h.fallback_pieces += 1

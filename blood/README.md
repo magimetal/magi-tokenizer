@@ -210,6 +210,70 @@ not arbitrary documents. Use filter `long_runs` with the command below.
 The baseline includes single-document support, but neither build uses
 parallel workers for these measurements.
 
+### Scanner selection and ASCII digit groups
+
+[Serial results and repeats](segment-results.txt) compare owned Blood with
+`ef44a75` on Apple M5 Pro. These results include window reuse and compact
+fallback described below. Both builds used identical MAGI4 tables.
+
+Each ordinary segment selects its scanner once. r50k and p50k share one
+loop for runs with and without leading spaces. After a three-byte numeric
+token, o200k and cl100k check 16 ASCII digits at once. They process up to
+five complete triples per check, leaving incomplete groups and Unicode
+neighbors to normal scanning. Every triple still needs a vocabulary hit.
+
+| Serial encoding, MiB/s | Previous Blood | New Blood | Rust |
+|---|---:|---:|---:|
+| p50k source, 48-byte chunks | 162.1 | 169.1 | 132.6 |
+| p50k source, full input | 250.1 | 269.0 | 191.4 |
+| o200k random CJK | 214.7 | 296.6 | 165.8 |
+| o200k long unrepeated | 58.5 | 63.1 | 48.3 |
+| o200k long runs, synthetic | 1831.1 | 2504.1 | 631.8 |
+| cl100k long runs, synthetic | 1923.4 | 2490.9 | 659.4 |
+
+Encoding improved on 39 of 42 rows, including all 12 source rows. The
+p50k short-chunk gain held on both repeats. Counting improved on 28 rows.
+Full-source o200k counting fell from 240.9 to 230.7 MiB/s and remained
+slower on repeat. Both operations beat Rust and tiktoken-rs on all 42
+timed rows and bpe-openai on all 18 comparable rows in this run. Owned
+and mapped modes passed all 72 available verification cases. Private
+workloads were unavailable.
+
+### Window reuse and smaller fallback buffers (before scanner changes)
+
+[Release comparisons](window-results.txt) against `ef44a75` on Apple M5 Pro.
+Serial encoding in MiB/s, owned tables, identical prepared files:
+
+| Input | Previous Blood | New Blood | Rust |
+|---|---:|---:|---:|
+| o200k random CJK | 213.6 | 299.4 | 166.5 |
+| cl100k random CJK | 97.3 | 110.4 | 74.4 |
+| r50k long unrepeated | 57.4 | 65.1 | 49.4 |
+| p50k long unrepeated | 57.3 | 64.8 | 49.0 |
+| p50k source, 48-byte chunks | 165.4 | 156.8 | 132.2 |
+
+Encoding improved on 29 of 42 timed rows, counting on 21. The p50k
+short-chunk slowdown persisted on repeat (163.7 → 158.9 MiB/s).
+Blood beat Rust and tiktoken-rs on all 42 rows and bpe-openai on all 18
+comparable rows for both operations. Private workloads were unavailable.
+
+Window buffers now serve multiple pieces within one ordinary segment.
+Cache offsets reset between pieces. Encoding uses the output vector
+directly. Counting keeps a bounded buffer of IDs. Both paths walk token
+lengths only in the overlap and still require identical ID and byte end
+at each join. A failed pass rolls back only the current piece.
+
+Whole-piece fallback uses about 7 scratch bytes per input byte, down
+from 9. Each 32-bit edge key holds rank, position within a 16-byte block,
+previous token length and two high ID bits. The remaining 16 ID bits
+use a separate array. Tree nodes cache rank and absolute position when
+both fit in 64 bits. Larger inputs retain full-width positions.
+
+For 4 MiB of random `a` and `b`, normal encoding took 100.5 → 96.4 ms
+and peak process memory fell from 27.45 to 27.28 MiB. With fallback
+forced, encoding took 357.6 → 133.6 ms and peak memory fell from 63.14
+to 55.16 MiB. Medians of five fresh processes per build and mode.
+
 ### Direct index reads and faster pair lookups
 
 [Release results and repeats](index-results.txt), Apple M5 Pro, macOS arm64.
@@ -294,7 +358,7 @@ Varied row uses repeat run after unusually low cl100k throughput. Report
 retains both runs. Source results varied: cl100k 256-byte chunks fell
 from 202.4 to 199.3 MiB/s on repeat. Private inputs unavailable.
 
-### Source code and whole-piece fallback
+### Source code and whole-piece fallback (before window reuse)
 
 [Serial results](source-fallback-results.txt) compare against saved
 multilingual build below. Source input: 0.206 MiB from `src:bench/src`.

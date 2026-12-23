@@ -1,0 +1,201 @@
+namespace magi
+
+pub struct SpecialToken { text: str, id: u32 }
+pub struct DisallowedSpecialToken { token: str, position: u64 }
+
+pub struct Tokenizer {
+    priv tables: Tables,
+    priv scanner: Scanner,
+    priv special_tokens: Vec<SpecialToken>,
+    priv encoding: Encoding,
+}
+
+priv fn special_tokens(e: Encoding) -> Vec<SpecialToken> {
+    if e == .O200kHarmony {
+        let tokens: Vec<SpecialToken> = []
+        for id in 199998..=201087 {
+            let text = match id {
+                199998 => "<|startoftext|>",
+                199999 => "<|endoftext|>",
+                200002 => "<|return|>",
+                200003 => "<|constrain|>",
+                200005 => "<|channel|>",
+                200006 => "<|start|>",
+                200007 => "<|end|>",
+                200008 => "<|message|>",
+                200012 => "<|call|>",
+                _ => "<|reserved_$id|>",
+            }
+            tokens.push(SpecialToken { text, id: id.to_u32() })
+        }
+        return tokens
+    }
+    let end: u32 = if e == .O200kBase { 199999 } else if e == .Cl100kBase { 100257 } else { 50256 }
+    let tokens = [SpecialToken { text: "<|endoftext|>", id: end }]
+    if e == .Cl100kBase || e == .P50kEdit {
+        let prefix: u32 = if e == .Cl100kBase { 100258 } else { 50281 }
+        tokens.push(SpecialToken { text: "<|fim_prefix|>", id: prefix })
+        tokens.push(SpecialToken { text: "<|fim_middle|>", id: prefix + 1 })
+        tokens.push(SpecialToken { text: "<|fim_suffix|>", id: prefix + 2 })
+    }
+    if e == .Cl100kBase || e == .O200kBase {
+        tokens.push(SpecialToken { text: "<|endofprompt|>", id: if e == .Cl100kBase { 100276 } else { 200018 } })
+    }
+    tokens
+}
+
+/// Load trusted output of prepare once. All tokenization operations are pure.
+pub fn Tokenizer.open(dir: str, encoding: Encoding) -> Tokenizer needs { std.sys.Fs } fails { std.sys.IoError, Malformed } {
+    let s = spec(encoding)
+    let name = s.name
+    let tables = load_tables(encoding, std.sys.Fs.read("$dir/$name.bin")?)?
+    let classes = std.sys.Fs.read("$dir/unicode.bin")?
+    if classes.len() != 40320 { fail Malformed { at: classes.len() } }
+    let pattern: Pattern = match encoding {
+        .O200kBase | .O200kHarmony => .O,
+        .Cl100kBase => .Cl,
+        _ => .R,
+    }
+    Tokenizer { tables, scanner: Scanner { pattern, classes }, special_tokens: special_tokens(encoding), encoding }
+}
+
+pub fn Tokenizer.pieces(m: Tokenizer, text: str) -> Pieces {
+    Pieces { scanner: m.scanner, text, pos: 0 }
+}
+
+pub fn Tokenizer.token_bytes(m: Tokenizer, id: u32) -> Option<[u8]> {
+    if (id.to_u64() + 1) * 4 < m.tables.offsets.len() {
+        let b = table_bytes(m.tables, id)
+        if !b.is_empty() { return .Some(b) }
+    }
+    if m.encoding == .O200kHarmony {
+        if id < 199998 || id > 201087 { return .None }
+        let b: [u8] = m.special_tokens[id.to_u64()-199998].text
+        return .Some(b)
+    }
+    for token in m.special_tokens {
+        if token.id == id {
+            let b: [u8] = token.text
+            return .Some(b)
+        }
+    }
+    .None
+}
+
+pub fn Tokenizer.decode_bytes(m: Tokenizer, ids: [u32]) -> Option<Vec<u8>> {
+    let b = std.bytes.Bytes.with_capacity(ids.len() * 4)
+    for id in ids { b.push_bytes(m.token_bytes(id)?) }
+    .Some(std.bytes.Bytes.into_vec(move b))
+}
+
+pub fn Tokenizer.decode(m: Tokenizer, ids: [u32]) -> Option<str> {
+    let bytes = m.decode_bytes(ids)?
+    .Some(Vec.into_str(move bytes) catch { Malformed { .. } => return .None })
+}
+
+pub fn Tokenizer.encode_ordinary_into(m: Tokenizer, text: str, mut out: Vec<u32>) {
+    let h = Harness {}
+    let _count = ordinary(m, text, mut out, true, mut h)
+}
+
+pub fn Tokenizer.encode_ordinary(m: Tokenizer, text: str) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(text.len() / 3 + 4)
+    m.encode_ordinary_into(text, mut out)
+    out
+}
+
+pub fn Tokenizer.count_ordinary(m: Tokenizer, text: str) -> u64 {
+    let sink: Vec<u32> = []
+    let h = Harness {}
+    ordinary(m, text, mut sink, false, mut h)
+}
+
+priv fn identify(m: Tokenizer, b: [u8]) -> Option<u32> {
+    if m.encoding == .O200kHarmony {
+        if b.len() >= 19 && b.starts_with("<|reserved_") {
+            let id: u32 = 0
+            for c in b[11..17] {
+                if c < '0' || c > '9' { return .None }
+                id = id * 10 + c.to_u32() - 48
+            }
+            if id >= 199998 && id <= 201087 && b.starts_with(m.special_tokens[id.to_u64()-199998].text) {
+                return .Some(id)
+            }
+            return .None
+        }
+    }
+    for token in m.special_tokens {
+        if token.id > 200012 && m.encoding == .O200kHarmony { break }
+        if b.starts_with(token.text) { return .Some(token.id) }
+    }
+    .None
+}
+
+priv fn split(m: Tokenizer, text: str, allowed: [str], all: bool, reject: bool, mut out: Vec<u32>, emit: bool) -> Result<u64, DisallowedSpecialToken> {
+    let b: [u8] = text
+    let h = Harness {}
+    let i: u64 = 0
+    let start: u64 = 0
+    let n: u64 = 0
+    while i < b.len() {
+        i = b.find_byte(i, b.len(), '<')
+        if i + 1 >= b.len() { break }
+        i += 1
+        if b[i] != '|' { continue }
+        i += 1
+        let pos = i - 2
+        let .Some(id) = identify(m, b[pos..]) else { continue }
+        let .Some(name) = m.token_bytes(id) else { continue }
+        let ok = all
+        if !ok {
+            for entry in allowed {
+                if std.bytes.eq(name, entry) {
+                    ok = true
+                    break
+                }
+            }
+        }
+        if !ok {
+            if reject { return .Err(DisallowedSpecialToken { token: text[pos..pos+name.len()].clone(), position: pos }) }
+            continue
+        }
+        n += ordinary(m, b[start..pos], mut out, emit, mut h) + 1
+        if emit { out.push(id) }
+        start = pos + name.len()
+        i = start
+    }
+    .Ok(n + ordinary(m, b[start..], mut out, emit, mut h))
+}
+
+pub fn Tokenizer.encode(m: Tokenizer, text: str, allowed: [str]) -> Result<Vec<u32>, DisallowedSpecialToken> {
+    let out: Vec<u32> = Vec.with_capacity(text.len() / 3 + 4)
+    let _count = split(m, text, allowed, false, true, mut out, true)?
+    .Ok(out)
+}
+
+pub fn Tokenizer.count(m: Tokenizer, text: str, allowed: [str]) -> Result<u64, DisallowedSpecialToken> {
+    let sink: Vec<u32> = []
+    split(m, text, allowed, false, true, mut sink, false)
+}
+
+pub fn Tokenizer.encode_allowing_special(m: Tokenizer, text: str, allowed: [str]) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(text.len() / 3 + 4)
+    let _count = split(m, text, allowed, false, false, mut out, true)
+    out
+}
+
+pub fn Tokenizer.count_allowing_special(m: Tokenizer, text: str, allowed: [str]) -> u64 {
+    let sink: Vec<u32> = []
+    split(m, text, allowed, false, false, mut sink, false).ok() ?? 0
+}
+
+pub fn Tokenizer.encode_with_special_tokens(m: Tokenizer, text: str) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(text.len() / 3 + 4)
+    let _count = split(m, text, [], true, false, mut out, true)
+    out
+}
+
+pub fn Tokenizer.count_with_special_tokens(m: Tokenizer, text: str) -> u64 {
+    let sink: Vec<u32> = []
+    split(m, text, [], true, false, mut sink, false).ok() ?? 0
+}

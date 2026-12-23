@@ -1,0 +1,30 @@
+namespace magi
+
+// Import the generated Unicode 16 data, not the host's Unicode version.
+priv fn unicode_data(source: str) -> Vec<u8> fails { Malformed } {
+    let out: Vec<u8> = []
+    for line in std.text.split_views(source, "\n") {
+        if !line.starts_with("    ") { continue }
+        for word in std.text.split_views(line.trim(), ",") {
+            if word.is_empty() { continue }
+            let value = std.num.parse_u64(word) ?? 256
+            if value > 255 { fail Malformed { at: out.len() } }
+            out.push(value.to_u8())
+        }
+    }
+    if out.len() != 128 + 4352 + 35840 { fail Malformed { at: out.len() } }
+    out
+}
+
+pub fn prepare(root: str, dest: str) needs { std.sys.Fs } fails { std.sys.IoError, Malformed } {
+    std.sys.Fs.make_dir_all(dest)?
+    let src = std.sys.Fs.read_text("$root/src/unicode_classes.rs")?
+    std.sys.Fs.write("$dest/unicode.bin", unicode_data(src)?)?
+    let bases: Vec<Encoding> = [.O200kBase, .Cl100kBase, .R50kBase, .P50kBase]
+    for base in bases {
+        let s = spec(base)
+        let name = s.name
+        let source = std.sys.Fs.read_text("$root/assets/$name.tiktoken")?
+        std.sys.Fs.write("$dest/$name.bin", generate(s, source)?)?
+    }
+}

@@ -1,0 +1,164 @@
+namespace magi
+
+test "append, count and invalid bytes" {
+    provide { std.sys.Host } {
+        let m = Tokenizer.open("tables", .O200kBase)?
+        let ids: Vec<u32> = [42]
+        m.encode_ordinary_into("", mut ids)
+        m.encode_ordinary_into("Hello, world!", mut ids)
+        assert ids == [42, 13225, 11, 2375, 0]
+        assert m.count_ordinary("Hello, world!") == 4
+        assert m.decode([]) == .Some("")
+        assert m.decode_bytes([199998]).is_none()
+        assert m.token_bytes(0xffffffff).is_none()
+        let bad: Vec<u32> = [m.tables.single[255]]
+        assert m.decode_bytes(bad) == .Some([255])
+        assert m.decode(bad).is_none()
+    }
+}
+
+test "strict offset and unknown names" {
+    provide { std.sys.Host } {
+        let m = Tokenizer.open("tables", .Cl100kBase)?
+        let text = "😀<|fim_prefix|><|endoftext|>"
+        let allowed = ["<|unknown|>", "<|fim_prefix|>", "<|fim_prefix|>"]
+        let .Err(err) = m.encode(text, allowed) else { assert false; return }
+        assert err.position == 18 && err.token == "<|endoftext|>"
+        let .Err(other) = m.count(text, allowed) else { assert false; return }
+        assert other.position == err.position
+        assert m.encode_allowing_special("<|endoftext|>", allowed) == m.encode_ordinary("<|endoftext|>")
+        assert m.encode_with_special_tokens("<|endoftext|>") == [100257]
+    }
+}
+
+test "all special token spellings and gaps" {
+    provide { std.sys.Host } {
+        let encodings: Vec<Encoding> = [.O200kBase, .O200kHarmony, .Cl100kBase, .R50kBase, .P50kBase, .P50kEdit]
+        for e in encodings {
+            let m = Tokenizer.open("tables", e)?
+            let last: u32 = 0
+            for token in m.special_tokens {
+                assert token.id > last
+                assert m.encode_with_special_tokens(token.text) == [token.id]
+                assert m.decode([token.id]) == .Some(token.text.clone())
+                last = token.id
+            }
+            if e == .P50kBase || e == .P50kEdit {
+                assert m.decode([50256]) == .Some("<|endoftext|>")
+                assert m.decode([50280]).is_some()
+            }
+        }
+    }
+}
+
+test "rollback after committing batches preserves earlier tokens" {
+    provide { std.sys.Host } {
+        let m = Tokenizer.open("tables", .O200kBase)?
+        let text = "first! "
+        for i in 0..5000 { text.push("abcxyqz") }
+        let expected = m.encode_ordinary(text)
+        let h = Harness { fail_after_stitches: .Some(200) }
+        let out: Vec<u32> = [17]
+        let n = ordinary(m, text, mut out, true, mut h)
+        assert h.fallback_pieces == 1
+        assert n == expected.len() && out.len() == n + 1 && out[0] == 17
+        for j in 0..n { assert out[j+1] == expected[j] }
+        let sink: Vec<u32> = []
+        assert ordinary(m, text, mut sink, false, mut h) == n
+        assert sink.is_empty() && h.fallback_pieces == 2
+    }
+}
+
+test "periodic cache hits keep absolute positions without fallback" {
+    provide { std.sys.Host } {
+        let m = Tokenizer.open("tables", .O200kBase)?
+        let text = std.text.repeat("a", 30000)
+        let h = Harness {}
+        let ids: Vec<u32> = []
+        let n = ordinary(m, text, mut ids, true, mut h)
+        assert h.fallback_pieces == 0
+        assert n == ids.len()
+        assert m.decode(ids) == .Some(text.clone())
+    }
+}
+
+test "Unicode premerge and window boundaries match byte-only tournament" {
+    provide { std.sys.Host } {
+        let m = Tokenizer.open("tables", .O200kBase)?
+        let text = std.text.repeat("你好世界語😀한글é中", 150)
+        let bytes: [u8] = text
+        for offset in 0..12 {
+            let got: Vec<u32> = []
+            let expected: Vec<u32> = []
+            let h = Harness {}
+            let n = windows(m.tables, bytes[offset..], mut got, true, h)
+            assert n == .Some(whole(m.tables, bytes[offset..], mut expected, true))
+            assert got == expected
+        }
+    }
+}
+
+test "packed probes recover every ordinary token including embedded zeros" {
+    provide { std.sys.Host } {
+        let encodings: Vec<Encoding> = [.O200kBase, .Cl100kBase, .R50kBase, .P50kBase]
+        for e in encodings {
+            let m = Tokenizer.open("tables", e)?
+            let count: u64 = 0
+            for i in 0..m.tables.lengths.len() {
+                let id = i.to_u32()
+                let b = table_bytes(m.tables, id)
+                assert b.len() == m.tables.lengths[i].to_u64()
+                if b.len() == 0 {
+                    assert e == .P50kBase && i == 50256
+                    continue
+                }
+                assert table_lookup(m.tables, b) == id
+                count += 1
+            }
+            assert count == e.ordinary_token_count()
+            assert table_lookup(m.tables, [0, 0, 0]) == NONE
+        }
+    }
+}
+
+test "SIMD priorities agree with byte tournament at every length" {
+    provide { std.sys.Host } {
+        let m = Tokenizer.open("tables", .O200kBase)?
+        let samples = [std.text.repeat("a", 128), std.text.repeat("abccba", 22),
+            std.text.repeat("你Éなん語한🔥", 10), std.text.repeat("123…()\r\nabc ", 12)]
+        for text in samples {
+            let bytes: [u8] = text
+            for size in 2..=128 {
+                let b = bytes[..size]
+                let want: Vec<u32> = []
+                let got: Vec<u32> = []
+                let n = whole(m.tables, b, mut want, true)
+                assert linked(m.tables, b, mut got, true) == n
+                assert got == want
+                assert linked(m.tables, b, mut got, false) == n
+                assert got == want
+            }
+        }
+    }
+}
+
+test "ASCII vector tails preserve Unicode and whitespace backtracking" {
+    provide { std.sys.Host } {
+        let encodings: Vec<Encoding> = [.O200kBase, .Cl100kBase, .R50kBase]
+        for e in encodings {
+            let m = Tokenizer.open("tables", e)?
+            for n in 23..=42 {
+                let prefix = std.text.repeat("a", n)
+                let spaces = std.text.repeat(" ", n)
+                let text = "${prefix}é$spaces!"
+                let it = m.pieces(text)
+                let .Some(first) = it.next() else { assert false; return }
+                assert first.len() == n + 2
+                let .Some(second) = it.next() else { assert false; return }
+                assert second.len() == n - 1
+                let .Some(last) = it.next() else { assert false; return }
+                assert last == " !" && it.next().is_none()
+            }
+        }
+    }
+}

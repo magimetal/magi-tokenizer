@@ -1,0 +1,86 @@
+namespace magi
+
+// Keys are one to three bytes from trusted vocabulary data. Prefix the
+// length implicitly with 1 so that leading zeroes cannot alias shorter keys.
+priv fn packed(b: [u8]) -> u32 {
+    let key: u32 = 1
+    for c in b { key = (key << 8) | c.to_u32() }
+    key
+}
+
+priv fn record(mut ranks: Map<u32, u32>, b: [u8], id: u32) {
+    let key = packed(b)
+    if !ranks.contains(key) { ranks.insert(key, id) }
+}
+
+priv fn crossing(last: u8, next: u8) -> u64 {
+    (last.to_u64() & 63) * 64 + (next.to_u64() & 63)
+}
+
+// A two/three-byte character can start complete only if no lower-ranked
+// token can cross either boundary first. Keep last-byte joins separate so
+// the runtime can use the actual next lead, not the worst possible one.
+priv fn write_premerged(t: Tables, end: u64, mut out: std.bytes.Bytes) {
+    let left: Map<u32, u32> = Map.new()
+    let right: Map<u32, u32> = Map.new()
+    let joins: Vec<u32> = Vec.filled(4096, NONE)
+    let chars: Vec<u32> = Vec.filled(65536, NONE)
+    for i in 0..end {
+        let id = i.to_u32()
+        let b = table_bytes(t, id)
+        if b.len() < 2 { continue }
+        if (b[0] & 192) == 128 && b[1] >= 192 {
+            let at = crossing(b[0], b[1])
+            if joins[at] == NONE { joins[at] = id }
+        }
+        for j in 1..b.len() {
+            if b.len() - j <= 3 && (b[j-1] & 192) == 128 { record(mut left, b[j..], id) }
+            if j <= 3 && b[j] >= 192 { record(mut right, b[..j], id) }
+        }
+    }
+    for i in 0..end {
+        let id = i.to_u32()
+        let b = table_bytes(t, id)
+        if b.len() != 2 && b.len() != 3 { continue }
+        if b[0] < 194 || (b.len() == 3 && b[0] < 224) { continue }
+        std.bytes.validate_utf8(b) catch { Malformed { .. } => continue }
+        if b.len() == 3 && std.num.min(table_lookup(t, b[..2]), table_lookup(t, b[1..])) >= id { continue }
+        let lowest = NONE
+        for j in 1..=b.len() {
+            lowest = std.num.min(lowest, left.get(packed(b[..j])) ?? NONE)
+            if j >= 2 { lowest = std.num.min(lowest, right.get(packed(b[b.len()-j..])) ?? NONE) }
+        }
+        if lowest > id {
+            let cp = scalar(b, 0, b.len())
+            chars[cp] = id
+        }
+    }
+    for id in chars { out.push_u32_le(id) }
+    for rank in joins { out.push_u32_le(rank) }
+}
+
+priv fn scalar(b: [u8], i: u64, n: u64) -> u64 {
+    let cp = b[i].to_u64() & (if n == 2 { 31 } else { 15 })
+    for j in i+1..i+n { cp = (cp << 6) | (b[j].to_u64() & 63) }
+    cp
+}
+
+priv fn premerged(t: Tables, b: [u8], i: u64) -> (u32, u64) {
+    let lead = b[i]
+    if lead < 194 || lead >= 240 || (i > 0 && (b[i-1] & 192) != 128) { return (NONE, 1) }
+    let len: u64 = if lead < 224 { 2 } else { 3 }
+    let next = i + len
+    if next > b.len() || (next < b.len() && b[next] < 192) { return (NONE, 1) }
+    for j in i+1..next {
+        if (b[j] & 192) != 128 { return (NONE, 1) }
+    }
+    let cp = scalar(b, i, len)
+    if len == 3 && cp < 2048 { return (NONE, 1) }
+    let id = std.bytes.load_u32_le(t.premerged, cp * 4)
+    if id == NONE { return (NONE, 1) }
+    if next < b.len() {
+        let at = 65536 + crossing(b[next-1], b[next])
+        if std.bytes.load_u32_le(t.premerged, at * 4) < id { return (NONE, 1) }
+    }
+    (id, len)
+}

@@ -12,6 +12,10 @@ Current version: 0.1.0. See the [compatibility policy](#compatibility) for relea
 There is no automated correctness suite. Check [Known limitations](#known-limitations) and
 [GitHub issues](https://github.com/magimetal/magi-tokenizer/issues) before adopting it.
 
+**Blood:** [Native implementation and build instructions](blood/README.md) cover all six encodings.
+See [side-by-side benchmarks](blood/bench-results.txt) for Blood, Rust, tiktoken-rs, and bpe-openai.
+Blood loads prepared tables once; Rust embeds them.
+
 ## Quick start
 
 Add the crate from [crates.io](https://crates.io/crates/magi-tokenizer):

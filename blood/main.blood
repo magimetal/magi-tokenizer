@@ -1,0 +1,170 @@
+namespace magi
+
+// One length-prefixed request per workload. Validate every token and count
+// before timing. Neither host I/O nor setup runs inside a sample.
+priv fn batch(m: Tokenizer, texts: Vec<str>, special: bool, encode: bool) -> u64 {
+    let total: u64 = 0
+    for text in texts {
+        if special {
+            total += if encode { m.encode_with_special_tokens(text).len() } else { m.count_with_special_tokens(text) }
+        } else {
+            total += if encode { m.encode_ordinary(text).len() } else { m.count_ordinary(text) }
+        }
+    }
+    total
+}
+
+priv fn measure(m: Tokenizer, texts: Vec<str>, special: bool, encode: bool, expected: u64) -> u64 needs { std.sys.Clock } fails { Malformed } {
+    let start = std.sys.Clock.now()
+    let runs: u64 = 0
+    while std.sys.Clock.now() - start < 150000000 {
+        let n = batch(m, texts, special, encode).black_box()
+        if n != expected { fail Malformed { at: n } }
+        runs += 1
+    }
+    (std.sys.Clock.now() - start) / runs
+}
+
+priv fn read_text(mut r: std.bytes.Reader) -> str fails { Malformed } {
+    let .Some(n) = r.u64_le() else { fail Malformed { at: r.pos() } }
+    let .Some(b) = r.take(n) else { fail Malformed { at: r.pos() } }
+    std.text.from_utf8_slice(b)?
+}
+
+priv fn verify_ids(mut r: std.bytes.Reader, ids: Vec<u32>, count: u64, index: u64) fails { Malformed } {
+    if r.u64_le() != .Some(ids.len()) || count != ids.len() { fail Malformed { at: index } }
+    for id in ids {
+        if r.u32_le() != .Some(id) { fail Malformed { at: r.pos() } }
+    }
+}
+
+priv fn verify_special(m: Tokenizer, mut r: std.bytes.Reader) fails { Malformed } {
+    let text = read_text(mut r)?
+    let .Some(n) = r.u64_le() else { fail Malformed { at: r.pos() } }
+    for i in 0..n {
+        let .Some(size) = r.u64_le() else { fail Malformed { at: r.pos() } }
+        let allowed: Vec<str> = []
+        for j in 0..size { allowed.push(read_text(mut r)?) }
+        let ids = m.encode_allowing_special(text, allowed)
+        verify_ids(mut r, ids, m.count_allowing_special(text, allowed), i)?
+        let .Some(pos) = r.u64_le() else { fail Malformed { at: r.pos() } }
+        if pos == std.u64.MAX {
+            let .Ok(strict) = m.encode(text, allowed) else { fail Malformed { at: i } }
+            let .Ok(count) = m.count(text, allowed) else { fail Malformed { at: i } }
+            if strict != ids || count != ids.len() { fail Malformed { at: i } }
+        } else {
+            let name = read_text(mut r)?
+            let .Err(a) = m.encode(text, allowed) else { fail Malformed { at: i } }
+            let .Err(b) = m.count(text, allowed) else { fail Malformed { at: i } }
+            if a.position != pos || b.position != pos || a.token != name || b.token != name { fail Malformed { at: i } }
+        }
+    }
+}
+
+priv fn benchmark(m: Tokenizer, input: [u8], mode: str) needs { std.sys.Clock, std.sys.Stdio } fails { Malformed, std.sys.IoError } {
+    let r = std.bytes.Reader.new(input)
+    let special = mode == "special"
+    let texts: Vec<str> = []
+    let .Some(n) = r.u64_le() else { fail Malformed { at: 0 } }
+    let total: u64 = 0
+    let h = Harness { fail_after_stitches: .Some(0) }
+    for i in 0..n {
+        let text = read_text(mut r)?
+        let ids: Vec<u32> = []
+        let count: u64 = 0
+        if special {
+            ids = m.encode_with_special_tokens(text)
+            count = m.count_with_special_tokens(text)
+        } else if mode == "fallback" {
+            let _n = ordinary(m, text, mut ids, true, mut h)
+            let sink: Vec<u32> = []
+            count = ordinary(m, text, mut sink, false, mut h)
+        } else {
+            ids = m.encode_ordinary(text)
+            count = m.count_ordinary(text)
+        }
+        verify_ids(mut r, ids, count, i)?
+        let .Some(decoded) = m.decode(ids) else { fail Malformed { at: i } }
+        if decoded != text { fail Malformed { at: i } }
+        if !special {
+            let it = m.pieces(text)
+            while it.next() is .Some(piece) {
+                if r.u64_le() != .Some(piece.len()) { fail Malformed { at: i } }
+            }
+        }
+        total += count
+        texts.push(move text)
+    }
+    if mode == "fallback" && h.fallback_pieces == 0 { fail Malformed { at: 0 } }
+    if special { verify_special(m, mut r)? }
+    if r.remaining() != 0 { fail Malformed { at: r.pos() } }
+    if mode == "check" || mode == "fallback" { return }
+    let counts: Vec<u64> = []
+    let encodes: Vec<u64> = []
+    for round in 0..5 {
+        for offset in 0..2 {
+            let encode = (round + offset) % 2 == 1
+            let elapsed = measure(m, texts, special, encode, total)?
+            if encode { encodes.push(elapsed) } else { counts.push(elapsed) }
+        }
+    }
+    counts.sort()
+    encodes.sort()
+    std.sys.Stdio.write_out("${counts[2]} ${encodes[2]}\n")?
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, Malformed } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() == 3 && args[0] == "prepare" {
+            prepare(args[1], args[2])?
+        } else if args.len() == 2 && args[0] == "startup" {
+            let start = std.sys.Clock.now()
+            let m = Tokenizer.open(args[1], .O200kBase)?
+            let count = m.count_ordinary("Hello, world! This is the first call after process start.")
+            let ns = std.sys.Clock.now() - start
+            std.sys.Stdio.write_out("blood: first count $count tokens in $ns ns\n")?
+        } else if args.len() == 5 && args[0] == "memory" {
+            let m = Tokenizer.open(args[1], .O200kBase)?
+            let mib = std.num.parse_u64(args[2]) ?? std.u64.MAX
+            if mib > std.u64.MAX >> 20 || (args[3] != "count" && args[3] != "encode") ||
+                (args[4] != "window" && args[4] != "fallback") { return 2 }
+            memory(m, mib, args[3] == "encode", args[4] == "fallback")?
+        } else if args.len() == 4 && args[0] == "bench" {
+            let m = Tokenizer.open(args[1], Encoding.parse(args[2])?)?
+            let input = std.sys.Stdio.read_all_bytes(std.u64.MAX)?
+            benchmark(m, input, args[3])?
+        } else if args.len() == 3 && args[0] == "encode" {
+            let m = Tokenizer.open(args[1], Encoding.parse(args[2])?)?
+            let text = std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?
+            let ids = m.encode_ordinary(text)
+            std.sys.Stdio.write_out(std.json.encode(ids))?
+            std.sys.Stdio.write_out("\n")?
+        } else {
+            std.sys.Stdio.eprintln("usage: tokenizer prepare ROOT TABLES | encode TABLES ENCODING | startup TABLES | memory TABLES MiB count|encode window|fallback | bench TABLES ENCODING MODE")
+            return 2
+        }
+        0
+    }
+}
+
+// Same seed and two-letter workload as bench/src/main.rs.
+@overflow(wrap)
+priv fn memory(m: Tokenizer, mib: u64, emit: bool, fallback: bool) needs { std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let state: u64 = 0x123456789abcdef1
+    let b = std.bytes.Bytes.with_capacity(mib << 20)
+    for i in 0..(mib << 20) {
+        state ^= state << 13
+        state ^= state >> 7
+        state ^= state << 17
+        b.push_byte(if (state & 1) == 0 { 'a' } else { 'b' })
+    }
+    let h = Harness {}
+    if fallback { h.fail_after_stitches = .Some(0) }
+    let start = std.sys.Clock.now()
+    let out: Vec<u32> = Vec.with_capacity(if emit { b.len() / 3 + 4 } else { 0 })
+    let count = ordinary(m, b, mut out, emit, mut h)
+    let ns = std.sys.Clock.now() - start
+    let failures = h.fallback_pieces
+    std.sys.Stdio.write_out("$mib MiB, $count tokens, $failures fallbacks, $ns ns\n")?
+}

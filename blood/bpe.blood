@@ -1,0 +1,354 @@
+namespace magi
+
+// Short pieces stay on the stack. Recompute only the two changed edges.
+@inline(always)
+priv fn short(t: Tables, b: [u8], mut out: Vec<u32>, emit: bool) -> u64 {
+    let id = table_lookup(t, b)
+    if id != NONE {
+        if emit { out.push(id) }
+        return 1
+    }
+    if b.len() == 2 {
+        if emit {
+            out.push(t.single[b[0].to_u64()])
+            out.push(t.single[b[1].to_u64()])
+        }
+        return 2
+    }
+    if b.len() > 24 { return linked(t, b, mut out, emit) }
+    shifting(t, b, mut out, emit)
+}
+
+@inline(never)
+priv fn shifting(t: Tables, b: [u8], mut out: Vec<u32>, emit: bool) -> u64 {
+    let tokens: [u32; 24] = [0; 24]
+    let ranks: [u32; 24] = [0; 24]
+    let n: u64 = 0
+    let i: u64 = 0
+    let previous: u64 = 0
+    let single = true
+    while i < b.len() {
+        let x = b[i].to_u64()
+        let part: (u32, u64) = if x >= 194 { premerged(t, b, i) } else { (NONE, 1) }
+        tokens[n] = if part.0 == NONE { t.single[x] } else { part.0 }
+        if n > 0 {
+            ranks[n-1] = if single && part.1 == 1 { t.double[previous * 256 + x] }
+                else { table_rank(t, tokens[n-1], tokens[n]) }
+        }
+        single = part.1 == 1
+        previous = x
+        n += 1
+        i += part.1
+    }
+    loop {
+        let best = NONE
+        let at: u64 = 0
+        for j in 0..n-1 {
+            if ranks[j] < best {
+                best = ranks[j]
+                at = j
+            }
+        }
+        if best == NONE { break }
+        tokens[at] = best
+        n -= 1
+        for j in at+1..n {
+            tokens[j] = tokens[j+1]
+            ranks[j] = ranks[j+1]
+        }
+        if at > 0 { ranks[at-1] = table_rank(t, tokens[at-1], best) }
+        if at + 1 < n { ranks[at] = table_rank(t, best, tokens[at+1]) }
+    }
+    if emit {
+        for j in 0..n { out.push(tokens[j]) }
+    }
+    n
+}
+
+// Pack rank and original position into one unsigned key. An unsigned SIMD
+// minimum resolves both priority and leftmost ties. Removed edges never win.
+@inline(always)
+priv fn priority(rank: u32, i: u64) -> u32 {
+    if rank == NONE { NONE } else { (rank << 7) | i.to_u32() }
+}
+
+@inline(always)
+priv fn block_min(keys: [u32], i: u64) -> u32 {
+    std.simd.u32x8.load_slice(keys, i & 120).reduce_min()
+}
+
+// A two-level tournament over 128 fixed slots. Merging deletes the right
+// slot without shifting. Only blocks touching the three changed edges need
+// to be reduced again, usually just one block.
+@inline(never)
+priv fn linked(t: Tables, b: [u8], mut out: Vec<u32>, emit: bool) -> u64 {
+    let ids: [u32; 128] = [0; 128]
+    let prev: [u8; 128] = [0; 128]
+    let next: [u8; 128] = [0; 128]
+    let keys: [u32; 128] = [NONE; 128]
+    let mins: [u32; 16] = [NONE; 16]
+    let n: u64 = 0
+    if std.bytes.is_ascii(b) {
+        n = b.len()
+        for i in 0..n {
+            ids[i] = t.single[b[i].to_u64()]
+            if i + 1 < n {
+                keys[i] = priority(t.double[b[i].to_u64() * 256 + b[i+1].to_u64()], i)
+            }
+        }
+    } else {
+        let i: u64 = 0
+        let previous: u64 = 0
+        let single = true
+        while i < b.len() {
+            let x = b[i].to_u64()
+            let part = premerged(t, b, i)
+            ids[n] = if part.0 == NONE { t.single[x] } else { part.0 }
+            if n > 0 {
+                let rank = if single && part.1 == 1 { t.double[previous * 256 + x] }
+                    else { table_rank(t, ids[n-1], ids[n]) }
+                keys[n-1] = priority(rank, n-1)
+            }
+            single = part.1 == 1
+            previous = x
+            n += 1
+            i += part.1
+        }
+    }
+    for i in 0..n {
+        next[i] = (i+1).to_u8()
+        if i > 0 { prev[i] = (i-1).to_u8() }
+    }
+    for i in 0..16 { mins[i] = block_min(keys, i * 8) }
+    let count = n
+    loop {
+        let lo = std.simd.u32x8.load_slice(mins, 0)
+        let hi = std.simd.u32x8.load_slice(mins, 8)
+        let best = lo.min(hi).reduce_min()
+        if best == NONE { break }
+        let i = (best & 127).to_u64()
+        let id = best >> 7
+        let removed = next[i].to_u64()
+        let right = next[removed].to_u64()
+        next[i] = next[removed]
+        ids[i] = id
+        keys[removed] = NONE
+        keys[i] = NONE
+        if right < n {
+            prev[right] = i.to_u8()
+            keys[i] = priority(table_rank(t, id, ids[right]), i)
+        }
+        if i > 0 {
+            let left = prev[i].to_u64()
+            keys[left] = priority(table_rank(t, ids[left], id), left)
+            if left / 8 != i / 8 { mins[left / 8] = block_min(keys, left) }
+        }
+        if removed / 8 != i / 8 { mins[removed / 8] = block_min(keys, removed) }
+        mins[i / 8] = block_min(keys, i)
+        count -= 1
+    }
+    if emit {
+        let i: u64 = 0
+        while i < n {
+            out.push(ids[i])
+            i = next[i].to_u64()
+        }
+    }
+    count
+}
+
+// Leaf i starts at byte i. Internal nodes store winning byte positions;
+// compare positions explicitly since n need not be a power of two.
+@derive(Copy)
+priv struct Part { prev: u64, next: u64, id: u32, rank: u32 }
+
+priv fn winner(parts: [Part], tree: [u64], i: u64) -> u64 {
+    let n = parts.len()
+    let a = if i * 2 >= n { i * 2 - n } else { tree[i * 2] }
+    let b = if i * 2 + 1 >= n { i * 2 + 1 - n } else { tree[i * 2 + 1] }
+    if parts[a].rank < parts[b].rank || (parts[a].rank == parts[b].rank && a < b) { a } else { b }
+}
+
+priv fn update(parts: [Part], mut tree: Vec<u64>, at: u64) {
+    let i = (at + parts.len()) / 2
+    while i != 0 {
+        tree[i] = winner(parts, tree, i)
+        i /= 2
+    }
+}
+
+priv fn whole(t: Tables, b: [u8], mut out: Vec<u32>, emit: bool) -> u64 {
+    let n = b.len()
+    let parts: Vec<Part> = Vec.with_capacity(n)
+    let tree: Vec<u64> = Vec.filled(n, 0)
+    for i in 0..n {
+        let x = b[i].to_u64()
+        let rank = if i + 1 < n { t.double[256 * x + b[i+1].to_u64()] } else { NONE }
+        parts.push(Part { id: t.single[x], rank, prev: if i == 0 { n } else { i-1 }, next: i+1 })
+    }
+    let parent = n
+    while parent > 1 {
+        parent -= 1
+        tree[parent] = winner(parts, tree, parent)
+    }
+    let count = n
+    while count > 1 {
+        let i = tree[1]
+        let id = parts[i].rank
+        if id == NONE { break }
+        let left = parts[i].prev
+        let removed = parts[i].next
+        let right = parts[removed].next
+        parts[removed].rank = NONE
+        parts[i].id = id
+        parts[i].next = right
+        parts[i].rank = if right < n { table_rank(t, id, parts[right].id) } else { NONE }
+        if right < n { parts[right].prev = i }
+        if left < n {
+            parts[left].rank = table_rank(t, parts[left].id, id)
+            update(parts, mut tree, left)
+        }
+        update(parts, mut tree, removed)
+        update(parts, mut tree, i)
+        count -= 1
+    }
+    if emit {
+        let i: u64 = 0
+        while i < n {
+            out.push(parts[i].id)
+            i = parts[i].next
+        }
+    }
+    count
+}
+
+priv struct Window { start: u64 = 0, end: u64 = 0, ids: Vec<u32> = [] }
+@derive(Copy)
+priv struct Pending { id: u32, end: u64 }
+
+@overflow(wrap)
+priv fn window_slot(b: [u8]) -> u64 {
+    let hash = b.len()
+    let i: u64 = 0
+    while i + 8 <= b.len() {
+        hash = (((hash << 5) | (hash >> 59)) ^ std.bytes.load_u64_le(b, i)) * 0x9e3779b97f4a7c15
+        i += 8
+    }
+    while i < b.len() {
+        hash = (((hash << 5) | (hash >> 59)) ^ b[i].to_u64()) * 0x9e3779b97f4a7c15
+        i += 1
+    }
+    hash >> 60
+}
+
+priv fn merge_window(t: Tables, b: [u8], mut w: Window, start: u64, end: u64) {
+    let chunk = b[start..end]
+    let hit = std.bytes.eq(chunk, b[w.start..w.end])
+    // Cached ids are relative; stitching needs this occurrence's absolute start.
+    w.start = start
+    w.end = end
+    if hit { return }
+    w.ids.clear()
+    if chunk.len() <= 128 {
+        let _added = short(t, chunk, mut w.ids, true)
+    } else {
+        let _added = whole(t, chunk, mut w.ids, true)
+    }
+}
+
+// Stitch at a token with identical id and absolute end in both encodings.
+// An unsuccessful attempt leaves the pending suffix untouched.
+priv fn stitch(t: Tables, w: Window, mut pending: Vec<Pending>, first: u64) -> bool {
+    let i = first
+    let matched = w.start == 0
+    if matched { pending.clear() }
+    let end = w.start
+    for id in w.ids {
+        end += t.lengths[id.to_u64()].to_u64()
+        if !matched {
+            while i < pending.len() && pending[i].end < end { i += 1 }
+            if i == pending.len() { return false }
+            if pending[i].end == end && pending[i].id == id {
+                matched = true
+                pending.truncate(i)
+            }
+        }
+        if matched { pending.push(Pending { id, end }) }
+    }
+    matched
+}
+
+@derive(Copy)
+pub struct Harness { fail_after_stitches: Option<u64> = .None, fallback_pieces: u64 = 0 }
+
+priv fn windows(t: Tables, b: [u8], mut out: Vec<u32>, emit: bool, h: Harness) -> Option<u64> {
+    let cache = Vec.filled(16, Window {})
+    let pending: Vec<Pending> = []
+    let committed: u64 = 0
+    let count: u64 = 0
+    let done: u64 = 0
+    let size: u64 = 128
+    let stitches: u64 = 0
+    while done < b.len() {
+        if h.fail_after_stitches is .Some(limit) && stitches >= limit { return .None }
+        let first = pending.len()
+        while first > 0 && pending[first-1].end + size / 8 > done { first -= 1 }
+        let start = if first == 0 { committed } else { pending[first-1].end }
+        let end = std.num.min(start + size, b.len())
+        if end > done {
+            let idx = window_slot(b[start..end])
+            merge_window(t, b, mut cache[idx], start, end)
+            if stitch(t, cache[idx], mut pending, first) {
+                done = end
+                stitches += 1
+                size = 128
+                // Maximum overlap (512) plus one maximum-length token (128).
+                if pending.len() >= 4096 {
+                    let n: u64 = 0
+                    while n < pending.len() && pending[n].end + 640 <= done {
+                        if emit { out.push(pending[n].id) }
+                        committed = pending[n].end
+                        n += 1
+                    }
+                    count += n
+                    let keep = pending.len() - n
+                    // At most 640 tokens remain after each 4096-token batch.
+                    if n >= keep {
+                        pending.copy_within(0, n, keep)
+                        pending.truncate(keep)
+                    }
+                }
+                continue
+            }
+        }
+        if size >= 4096 { return .None }
+        size *= 2
+    }
+    if emit {
+        for token in pending { out.push(token.id) }
+    }
+    .Some(count + pending.len())
+}
+
+priv fn ordinary(m: Tokenizer, b: [u8], mut out: Vec<u32>, emit: bool, mut h: Harness) -> u64 {
+    let i: u64 = 0
+    let count: u64 = 0
+    while i < b.len() {
+        let end = boundary(m.scanner.pattern, m.scanner.classes, b, i)
+        let piece = b[i..end]
+        if piece.len() <= 128 {
+            count += short(m.tables, piece, mut out, emit)
+        } else {
+            let saved = out.len()
+            if windows(m.tables, piece, mut out, emit, h) is .Some(n) {
+                count += n
+            } else {
+                h.fallback_pieces += 1
+                out.truncate(saved)
+                count += whole(m.tables, piece, mut out, emit)
+            }
+        }
+        i = end
+    }
+    count
+}

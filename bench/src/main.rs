@@ -19,6 +19,8 @@
 // The bench enables magi-tokenizer's `harness` feature for fallback counters and forced fallback, and
 // `cl100k_base`, `r50k_base` and `p50k_base` for the other encodings.
 
+mod blood;
+
 use std::collections::HashSet;
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
@@ -257,6 +259,7 @@ struct Encoding {
     /// The encoding with the same ordinary encoding that times it, if not this one.
     ordinary_timed_by: Option<&'static str>,
     special_tokens: &'static [(&'static str, u32)],
+    pieces: fn(&str) -> magi_tokenizer::Pieces<'_>,
     encode: fn(&str) -> Vec<u32>,
     count: fn(&str) -> usize,
     encode_with_special_tokens: fn(&str) -> Vec<u32>,
@@ -277,6 +280,7 @@ macro_rules! encoding {
             bpe_openai: $bpe_openai,
             ordinary_timed_by: $ordinary_timed_by,
             special_tokens: &magi_tokenizer::$module::SPECIAL_TOKENS,
+            pieces: magi_tokenizer::$module::pieces,
             encode: magi_tokenizer::$module::encode_ordinary,
             count: magi_tokenizer::$module::count_ordinary,
             encode_with_special_tokens: magi_tokenizer::$module::encode_with_special_tokens,
@@ -446,7 +450,8 @@ fn bench(filter: Option<&str>) -> Result<()> {
         let name = format!("{}/unicode_sweep", encoding.name);
         if selected(&name) {
             check_exact(encoding, "unicode_sweep", &sweep);
-            println!("{name}: exact ids for {} texts", sweep.len());
+            let result = blood::compare(encoding, &sweep, "check")?;
+            println!("{name}: exact ids for {} texts{result}", sweep.len());
         }
         let name = format!("{}/forced_fallback", encoding.name);
         if selected(&name) {
@@ -455,11 +460,19 @@ fn bench(filter: Option<&str>) -> Result<()> {
             check_exact(encoding, "forced_fallback", &long_pieces);
             harness::fail_window_merge_after_stitches(None);
             assert!(harness::fallback_pieces() > 0, "{name}: no piece fell back");
-            println!("{name}: exact ids for {} texts, {} fallbacks", long_pieces.len(), harness::fallback_pieces());
+            let result = blood::compare(encoding, &long_pieces, "fallback")?;
+            println!("{name}: exact ids for {} texts, {} fallbacks{result}", long_pieces.len(), harness::fallback_pieces());
         }
     }
+    let extra = if env::var_os("MAGI_TOKENIZER_BLOOD").is_none() {
+        ""
+    } else if env::var_os("MAGI_TOKENIZER_BLOOD_BASELINE").is_some() {
+        "    base cnt    base enc |   blood cnt   blood enc |"
+    } else {
+        "   blood cnt   blood enc |"
+    };
     println!(
-        "{:<27} {:>9} | {:>11} {:>11} {:>11} | {:>11} {:>11} {:>11} | speedup vs tiktoken / bpe-openai",
+        "{:<27} {:>9} | {:>11} {:>11} {:>11} | {:>11} {:>11} {:>11} |{extra} speedup vs tiktoken / bpe-openai",
         "encoding/workload", "MiB", "magi cnt", "tiktok cnt", "bpeoai cnt", "magi enc", "tiktok enc", "bpeoai enc"
     );
     for encoding in &encodings() {
@@ -470,9 +483,11 @@ fn bench(filter: Option<&str>) -> Result<()> {
             }
             check_exact(encoding, workload, texts);
             if let Some(timed_by) = encoding.ordinary_timed_by {
-                println!("{name:<27} exact ids for {} texts; same ordinary encoding as {timed_by}, not timed", texts.len());
+                let result = blood::compare(encoding, texts, "check")?;
+                println!("{name:<27} exact ids for {} texts{result}; same ordinary encoding as {timed_by}, not timed", texts.len());
                 continue;
             }
+            let extra = blood::compare(encoding, texts, "ordinary")?;
             let bytes: usize = texts.iter().map(String::len).sum();
             let mib = bytes as f64 / (1 << 20) as f64;
             let throughput = |micros: f64| mib / (micros / 1e6);
@@ -485,7 +500,7 @@ fn bench(filter: Option<&str>) -> Result<()> {
                 ]);
                 let [magi_cnt, tik, magi_enc] = times[..] else { unreachable!() };
                 println!(
-                    "{name:<27} {mib:>9.3} | {:>7.1}MiB/s {:>7.1}MiB/s {:>11} | {:>7.1}MiB/s {:>7.1}MiB/s {:>11} | \
+                    "{name:<27} {mib:>9.3} | {:>7.1}MiB/s {:>7.1}MiB/s {:>11} | {:>7.1}MiB/s {:>7.1}MiB/s {:>11} |{extra} \
                      count {:.2}x encode {:.2}x",
                     throughput(magi_cnt),
                     throughput(tik),
@@ -511,7 +526,7 @@ fn bench(filter: Option<&str>) -> Result<()> {
             // tiktoken has no count; its encode serves as both.
             let [magi_cnt, tik, bpe_cnt, magi_enc, bpe_enc] = times[..] else { unreachable!() };
             println!(
-                "{name:<27} {mib:>9.3} | {:>7.1}MiB/s {:>7.1}MiB/s {:>7.1}MiB/s | {:>7.1}MiB/s {:>7.1}MiB/s {:>7.1}MiB/s | \
+                "{name:<27} {mib:>9.3} | {:>7.1}MiB/s {:>7.1}MiB/s {:>7.1}MiB/s | {:>7.1}MiB/s {:>7.1}MiB/s {:>7.1}MiB/s |{extra} \
                  count {:.2}x/{:.2}x encode {:.2}x/{:.2}x",
                 throughput(magi_cnt),
                 throughput(tik),
@@ -534,6 +549,7 @@ fn bench(filter: Option<&str>) -> Result<()> {
             assert_eq!((encoding.count_with_special_tokens)(&text), expected.len(), "{name}: count differs");
             let mib = text.len() as f64 / (1 << 20) as f64;
             let throughput = |micros: f64| mib / (micros / 1e6);
+            let extra = blood::compare(encoding, std::slice::from_ref(&text), "special")?;
             let times = time_per_call(&[
                 &|| (encoding.count_with_special_tokens)(black_box(&text)),
                 &|| encoding.tiktoken.encode_with_special_tokens(black_box(&text)).len(),
@@ -541,7 +557,7 @@ fn bench(filter: Option<&str>) -> Result<()> {
             ]);
             let [magi_cnt, tik, magi_enc] = times[..] else { unreachable!() };
             println!(
-                "{name:<27} {mib:>9.3} | {:>7.1}MiB/s {:>7.1}MiB/s {:>11} | {:>7.1}MiB/s {:>7.1}MiB/s {:>11} | \
+                "{name:<27} {mib:>9.3} | {:>7.1}MiB/s {:>7.1}MiB/s {:>11} | {:>7.1}MiB/s {:>7.1}MiB/s {:>11} |{extra} \
                  count {:.2}x encode {:.2}x",
                 throughput(magi_cnt),
                 throughput(tik),

@@ -1,0 +1,33 @@
+namespace magi
+
+@derive(Copy, Eq)
+pub enum Encoding { O200kBase, O200kHarmony, Cl100kBase, R50kBase, P50kBase, P50kEdit }
+
+pub fn Encoding.parse(name: str) -> Encoding fails { std.Malformed } {
+    match name {
+        "o200k_base" | "o200k" => .O200kBase,
+        "o200k_harmony" | "harmony" => .O200kHarmony,
+        "cl100k_base" | "cl100k" => .Cl100kBase,
+        "r50k_base" | "r50k" => .R50kBase,
+        "p50k_base" | "p50k" => .P50kBase,
+        "p50k_edit" => .P50kEdit,
+        _ => fail Malformed { at: 0 },
+    }
+}
+
+priv struct Spec { name: str, count: u64, pairs: u64, bits: u64 }
+
+priv fn spec(e: Encoding) -> Spec {
+    match e {
+        .O200kBase | .O200kHarmony => Spec { name: "o200k_base", count: 199998, pairs: 446189, bits: 19 },
+        .Cl100kBase => Spec { name: "cl100k_base", count: 100256, pairs: 233378, bits: 18 },
+        .R50kBase => Spec { name: "r50k_base", count: 50256, pairs: 108299, bits: 17 },
+        .P50kBase | .P50kEdit => Spec { name: "p50k_base", count: 50280, pairs: 108599, bits: 17 },
+    }
+}
+
+pub fn Encoding.ordinary_token_count(e: Encoding) -> u64 { spec(e).count }
+
+test "encoding aliases" {
+    assert Encoding.parse("p50k_edit")?.ordinary_token_count() == 50280
+}

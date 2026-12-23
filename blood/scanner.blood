@@ -1,0 +1,176 @@
+namespace magi
+
+@derive(Copy, Eq)
+priv enum Pattern { O, Cl, R }
+
+priv struct Scanner { pattern: Pattern, classes: Vec<u8> }
+
+@derive(Copy)
+priv struct Atom { flags: u8, end: u64 }
+priv fn Atom.base(a: Atom) -> u8 { a.flags & 7 }
+
+// Only called at scalar boundaries in validated text. Sentinel has no case bits.
+@inline(always)
+priv fn atom(classes: [u8], b: [u8], i: u64) -> Atom {
+    if i == b.len() { return Atom { flags: 7, end: i } }
+    let lead = b[i].to_u64()
+    if lead < 128 { return Atom { flags: classes[lead], end: i + 1 } }
+    multibyte(classes, b, i, lead)
+}
+
+priv fn multibyte(classes: [u8], b: [u8], i: u64, lead: u64) -> Atom {
+    let len: u64 = if lead < 224 { 2 } else if lead < 240 { 3 } else { 4 }
+    let cp = lead & (63 >> (len - 1))
+    for j in i+1..i+len { cp = (cp << 6) | (b[j].to_u64() & 63) }
+    let block = classes[128 + (cp >> 8)].to_u64()
+    Atom { flags: classes[4480 + 256 * block + (cp & 255)], end: i + len }
+}
+
+priv fn contraction(b: [u8], i: u64, sensitive: bool) -> u64 {
+    if i + 1 >= b.len() || b[i] != 39 { return i }
+    if !sensitive && b[i+1] == 197 && i + 2 < b.len() && b[i+2] == 191 { return i + 3 }
+    let fold: u8 = if sensitive { 0 } else { 32 }
+    let c = b[i+1] | fold
+    if c == 's' || c == 't' || c == 'm' || c == 'd' { return i + 2 }
+    if i + 2 < b.len() {
+        let next = b[i+2] | fold
+        if (c == 'l' && next == 'l') || ((c == 'r' || c == 'v') && next == 'e') { return i + 3 }
+    }
+    i
+}
+
+// Only enter after a scalar prefix. Consume complete, homogeneous ASCII
+// blocks, leaving mixed blocks and Unicode boundaries to the normal scanner.
+@inline(always)
+priv fn skip_lower(b: [u8], start: u64) -> u64 {
+    let i = start
+    while i + 16 <= b.len() && std.simd.u8x16.load_slice(b, i).in_range('a', 'z').all() {
+        i += 16
+    }
+    i
+}
+
+priv fn run(classes: [u8], b: [u8], start: u64, base: u8) -> u64 {
+    let i = start
+    while i < b.len() {
+        let a = atom(classes, b, i)
+        if a.base() != base { break }
+        i = a.end
+        if base == 1 && i == start + 8 { i = skip_lower(b, i) }
+    }
+    i
+}
+
+// Return the preferred upper* lower+ match, else upper+ for the second
+// alternative. Marks and uncased letters can satisfy both character sets.
+priv fn letters(classes: [u8], b: [u8], start: u64, first: Atom) -> (u64, u64) {
+    let i = start
+    let last: u64 = 0
+    let a = first
+    while (a.flags & 8) != 0 {
+        i = a.end
+        if (a.flags & 16) != 0 { last = i }
+        a = atom(classes, b, i)
+    }
+    while (a.flags & 16) != 0 {
+        last = a.end
+        if last == start + 8 { last = skip_lower(b, last) }
+        a = atom(classes, b, last)
+    }
+    if last != 0 { return (contraction(b, last, false), 0) }
+    if i > start { return (0, contraction(b, i, false)) }
+    (0, 0)
+}
+
+priv fn whitespace(p: Pattern, classes: [u8], b: [u8], start: u64) -> u64 {
+    let i = start
+    let last = i
+    let newline: u64 = 0
+    while i < b.len() {
+        let a = atom(classes, b, i)
+        if a.base() == 4 { newline = a.end } else if a.base() != 3 { break }
+        last = i
+        i = a.end
+        if i == start + 8 {
+            while i + 16 <= b.len() && std.simd.u8x16.load_slice(b, i).in_range(32, 32).all() {
+                i += 16
+                last = i - 1
+            }
+        }
+    }
+    if p == .Cl && i == b.len() { return i }
+    if p != .R && newline != 0 { return newline }
+    if last == start || i == b.len() { i } else { last }
+}
+
+@inline(always)
+priv fn boundary(p: Pattern, classes: [u8], b: [u8], i: u64) -> u64 {
+    let a = atom(classes, b, i)
+    let base = a.base()
+    if p == .R {
+        if base == 0 {
+            let end = contraction(b, i, true)
+            if end > i { return end }
+        }
+        if base <= 2 { return run(classes, b, a.end, base) }
+        if b[i] == 32 {
+            let next = atom(classes, b, a.end)
+            if next.base() <= 2 { return run(classes, b, next.end, next.base()) }
+        }
+        return whitespace(p, classes, b, i)
+    }
+    if base == 2 {
+        let end = a.end
+        for j in 0..2 {
+            if end == b.len() { break }
+            let c = b[end]
+            if c < 128 {
+                if c < '0' || c > '9' { break }
+                end += 1
+            } else {
+                let next = multibyte(classes, b, end, c.to_u64())
+                if next.base() != 2 { break }
+                end = next.end
+            }
+        }
+        return end
+    }
+    if base == 1 {
+        if p == .Cl { return run(classes, b, a.end, 1) }
+        let m = letters(classes, b, i, a)
+        return std.num.max(a.end, std.num.max(m.0, m.1))
+    }
+    if base == 4 { return whitespace(p, classes, b, i) }
+    let next = atom(classes, b, a.end)
+    if p == .Cl {
+        let end = contraction(b, i, false)
+        if end > i { return end }
+        if next.base() == 1 { return run(classes, b, next.end, 1) }
+    } else {
+        let alt: u64 = 0
+        if (next.flags & 24) != 0 {
+            let m = letters(classes, b, a.end, next)
+            if m.0 != 0 { return m.0 }
+            alt = m.1
+        }
+        if (a.flags & 24) != 0 {
+            let m = letters(classes, b, i, a)
+            if m.0 != 0 { return m.0 }
+        }
+        if alt != 0 { return alt }
+    }
+    if base != 0 && (b[i] != 32 || next.base() != 0) { return whitespace(p, classes, b, i) }
+    let end = run(classes, b, a.end, 0)
+    while end < b.len() && (b[end] == 13 || b[end] == 10 || (p == .O && b[end] == '/')) { end += 1 }
+    end
+}
+
+@derive(Copy)
+pub struct Pieces { priv scanner: view Scanner, priv text: view str, priv pos: u64 }
+
+pub fn Pieces.next(mut it: Pieces) -> Option<view str> {
+    let i = it.pos
+    if i == it.text.len() { return .None }
+    it.pos = boundary(it.scanner.pattern, it.scanner.classes, it.text, i)
+    .Some(it.text[i..it.pos])
+}

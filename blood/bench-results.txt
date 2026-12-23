@@ -1,0 +1,52 @@
+Apple M5 Pro, macOS 27.0.1 arm64 | release | Blood 0.0.19 | rustc 1.99.1
+MAGI_TOKENIZER_SOURCE=src:bench/src MAGI_TOKENIZER_BLOOD=blood MAGI_TOKENIZER_BLOOD_BASELINE=blood/.blood/baseline target/release/magi-tokenizer-bench bench
+base = original Blood port (MAGI2); blood = optimized Blood (MAGI3); magi = Rust.
+Optional assets unavailable. See README.md for methodology and timing variability.
+Both Blood builds passed all six encodings: Unicode sweep (4572 texts each), forced fallback (140 texts each), and 16 untimed alias checks.
+
+encoding/workload                 MiB |    magi cnt  tiktok cnt  bpeoai cnt |    magi enc  tiktok enc  bpeoai enc |    base cnt    base enc |   blood cnt   blood enc | speedup vs tiktoken / bpe-openai
+o200k/source_1MiB               0.204 |   189.1MiB/s    11.9MiB/s    28.9MiB/s |   171.3MiB/s    11.9MiB/s    27.4MiB/s |    97.4MiB/s   101.2MiB/s |   195.4MiB/s   191.9MiB/s | count 15.96x/6.55x encode 14.45x/6.24x
+o200k/source_48B_chunks         0.204 |   147.4MiB/s    11.1MiB/s    31.8MiB/s |   133.1MiB/s    11.1MiB/s    24.8MiB/s |    93.8MiB/s    80.4MiB/s |   170.9MiB/s   134.1MiB/s | count 13.27x/4.64x encode 11.98x/5.37x
+o200k/source_256B_chunks        0.204 |   132.2MiB/s     9.3MiB/s    25.1MiB/s |   129.8MiB/s     9.3MiB/s    23.3MiB/s |    98.7MiB/s    91.4MiB/s |   146.5MiB/s   150.5MiB/s | count 14.23x/5.27x encode 13.97x/5.58x
+o200k/multilingual              0.468 |   123.7MiB/s    23.5MiB/s    55.4MiB/s |   112.7MiB/s    23.5MiB/s    43.7MiB/s |    24.6MiB/s    24.7MiB/s |    16.8MiB/s    21.6MiB/s | count 5.26x/2.23x encode 4.79x/2.58x
+o200k/scanner_edges             0.262 |    42.7MiB/s    10.1MiB/s    24.3MiB/s |    36.2MiB/s    10.1MiB/s    19.7MiB/s |    40.4MiB/s    38.3MiB/s |    47.7MiB/s    44.1MiB/s | count 4.24x/1.76x encode 3.60x/1.84x
+o200k/long_runs                 1.678 |   537.0MiB/s     8.0MiB/s    96.7MiB/s |   516.8MiB/s     8.0MiB/s    82.2MiB/s |   284.3MiB/s   252.7MiB/s |   567.3MiB/s   437.8MiB/s | count 66.93x/5.55x encode 64.42x/6.29x
+o200k/long_unrepeated           0.680 |    41.4MiB/s     8.8MiB/s    27.2MiB/s |    43.3MiB/s     8.8MiB/s    26.5MiB/s |    19.2MiB/s    16.2MiB/s |    40.5MiB/s    39.0MiB/s | count 4.72x/1.53x encode 4.93x/1.63x
+o200k/random_cjk_ineligible     0.229 |   149.6MiB/s    13.3MiB/s    54.9MiB/s |   135.7MiB/s    13.3MiB/s    53.4MiB/s |   108.9MiB/s    98.0MiB/s |    90.7MiB/s    89.6MiB/s | count 11.23x/2.73x encode 10.19x/2.54x
+o200k/special_tokens            0.220 |   169.1MiB/s    13.4MiB/s           - |   167.9MiB/s    13.4MiB/s           - |   102.9MiB/s    98.4MiB/s |   182.2MiB/s   159.3MiB/s | count 12.59x encode 12.50x
+harmony/special_tokens          0.224 |   145.3MiB/s    12.2MiB/s           - |   140.8MiB/s    12.2MiB/s           - |   101.5MiB/s    96.2MiB/s |   182.6MiB/s   174.6MiB/s | count 11.92x encode 11.55x
+cl100k/source_1MiB              0.204 |   196.4MiB/s     7.2MiB/s    33.1MiB/s |   200.8MiB/s     7.2MiB/s    30.9MiB/s |   104.1MiB/s    98.0MiB/s |   201.6MiB/s   196.8MiB/s | count 27.12x/5.94x encode 27.73x/6.49x
+cl100k/source_48B_chunks        0.204 |   147.4MiB/s     6.5MiB/s    31.5MiB/s |   134.8MiB/s     6.5MiB/s    27.2MiB/s |    93.4MiB/s    87.2MiB/s |   161.8MiB/s   145.8MiB/s | count 22.52x/4.68x encode 20.60x/4.95x
+cl100k/source_256B_chunks       0.204 |   186.5MiB/s     7.4MiB/s    32.4MiB/s |   182.4MiB/s     7.4MiB/s    30.7MiB/s |   104.6MiB/s   104.8MiB/s |   200.5MiB/s   188.0MiB/s | count 25.16x/5.75x encode 24.60x/5.94x
+cl100k/multilingual             0.468 |   125.5MiB/s    16.5MiB/s    54.2MiB/s |   122.9MiB/s    16.5MiB/s    51.2MiB/s |    87.4MiB/s    86.0MiB/s |    99.3MiB/s    93.4MiB/s | count 7.62x/2.32x encode 7.46x/2.40x
+cl100k/scanner_edges            0.262 |    47.4MiB/s     6.8MiB/s    25.2MiB/s |    42.3MiB/s     6.8MiB/s    20.1MiB/s |    45.2MiB/s    43.1MiB/s |    54.5MiB/s    49.9MiB/s | count 6.93x/1.88x encode 6.20x/2.11x
+cl100k/long_runs                1.678 |   529.0MiB/s     9.3MiB/s    72.5MiB/s |   553.3MiB/s     9.3MiB/s    68.2MiB/s |   262.6MiB/s   222.6MiB/s |   561.1MiB/s   407.8MiB/s | count 56.94x/7.30x encode 59.56x/8.11x
+cl100k/long_unrepeated          0.680 |    47.1MiB/s     9.0MiB/s    26.5MiB/s |    42.2MiB/s     9.0MiB/s    27.3MiB/s |    22.3MiB/s    22.0MiB/s |    43.0MiB/s    42.1MiB/s | count 5.21x/1.78x encode 4.67x/1.55x
+cl100k/random_cjk_ineligible     0.229 |    65.3MiB/s    13.1MiB/s    50.8MiB/s |    62.1MiB/s    13.1MiB/s    52.2MiB/s |    40.8MiB/s    38.3MiB/s |    55.2MiB/s    51.4MiB/s | count 4.98x/1.29x encode 4.74x/1.19x
+cl100k/special_tokens           0.220 |   177.6MiB/s     7.7MiB/s           - |   179.6MiB/s     7.7MiB/s           - |   108.6MiB/s    98.4MiB/s |   192.1MiB/s   179.6MiB/s | count 23.09x encode 23.35x
+r50k/source_1MiB                0.204 |   181.2MiB/s     7.8MiB/s           - |   185.2MiB/s     7.8MiB/s           - |   103.3MiB/s   100.1MiB/s |   178.5MiB/s   165.4MiB/s | count 23.10x encode 23.61x
+r50k/source_48B_chunks          0.204 |   148.4MiB/s     7.1MiB/s           - |   113.1MiB/s     7.1MiB/s           - |    99.6MiB/s    91.8MiB/s |   172.5MiB/s   137.8MiB/s | count 20.94x encode 15.96x
+r50k/source_256B_chunks         0.204 |   170.4MiB/s     7.9MiB/s           - |   158.3MiB/s     7.9MiB/s           - |   104.3MiB/s    93.1MiB/s |   168.4MiB/s   155.0MiB/s | count 21.47x encode 19.95x
+r50k/multilingual               0.468 |   118.6MiB/s    15.9MiB/s           - |   118.6MiB/s    15.9MiB/s           - |    92.9MiB/s    87.9MiB/s |   100.6MiB/s   105.8MiB/s | count 7.46x encode 7.47x
+r50k/scanner_edges              0.262 |    48.5MiB/s     6.1MiB/s           - |    37.0MiB/s     6.1MiB/s           - |    48.3MiB/s    45.3MiB/s |    56.0MiB/s    48.8MiB/s | count 7.90x encode 6.02x
+r50k/long_runs                  1.678 |   676.9MiB/s    13.3MiB/s           - |   631.1MiB/s    13.3MiB/s           - |   280.2MiB/s   192.9MiB/s |   393.3MiB/s   246.4MiB/s | count 50.77x encode 47.33x
+r50k/long_unrepeated            0.680 |    42.8MiB/s    11.4MiB/s           - |    43.5MiB/s    11.4MiB/s           - |    18.7MiB/s    18.8MiB/s |    42.1MiB/s    39.5MiB/s | count 3.74x encode 3.80x
+r50k/random_cjk_ineligible      0.229 |    50.1MiB/s    20.1MiB/s           - |    45.3MiB/s    20.1MiB/s           - |    28.1MiB/s    27.1MiB/s |    59.4MiB/s    51.1MiB/s | count 2.49x encode 2.25x
+r50k/special_tokens             0.219 |   127.5MiB/s     6.4MiB/s           - |   127.6MiB/s     6.4MiB/s           - |    24.7MiB/s    25.2MiB/s |   137.7MiB/s   138.9MiB/s | count 20.02x encode 20.04x
+p50k/source_1MiB                0.204 |    58.4MiB/s     3.9MiB/s           - |    40.4MiB/s     3.9MiB/s           - |    78.7MiB/s    71.9MiB/s |    33.5MiB/s    30.0MiB/s | count 14.99x encode 10.36x
+p50k/source_48B_chunks          0.204 |   136.4MiB/s     6.9MiB/s           - |   122.2MiB/s     6.9MiB/s           - |    88.3MiB/s    88.8MiB/s |   149.9MiB/s   123.7MiB/s | count 19.72x encode 17.67x
+p50k/source_256B_chunks         0.204 |   162.6MiB/s     7.5MiB/s           - |   135.0MiB/s     7.5MiB/s           - |   101.9MiB/s    97.5MiB/s |   153.4MiB/s   145.2MiB/s | count 21.56x encode 17.90x
+p50k/multilingual               0.468 |   126.1MiB/s    16.4MiB/s           - |   121.2MiB/s    16.4MiB/s           - |    91.8MiB/s    82.5MiB/s |    97.6MiB/s    96.8MiB/s | count 7.68x encode 7.38x
+p50k/scanner_edges              0.262 |    51.9MiB/s     6.6MiB/s           - |    41.9MiB/s     6.6MiB/s           - |    49.0MiB/s    41.0MiB/s |    57.4MiB/s    50.8MiB/s | count 7.89x encode 6.36x
+p50k/long_runs                  1.678 |   688.9MiB/s     8.9MiB/s           - |   629.1MiB/s     8.9MiB/s           - |   283.9MiB/s   229.3MiB/s |   469.4MiB/s   301.8MiB/s | count 77.55x encode 70.82x
+p50k/long_unrepeated            0.680 |    44.6MiB/s    12.0MiB/s           - |    43.8MiB/s    12.0MiB/s           - |    19.0MiB/s    18.6MiB/s |    41.6MiB/s    39.1MiB/s | count 3.72x encode 3.65x
+p50k/random_cjk_ineligible      0.229 |    67.0MiB/s    27.3MiB/s           - |    66.3MiB/s    27.3MiB/s           - |    29.7MiB/s    27.0MiB/s |    56.8MiB/s    54.0MiB/s | count 2.45x encode 2.43x
+p50k/special_tokens             0.219 |   124.7MiB/s     7.0MiB/s           - |   111.7MiB/s     7.0MiB/s           - |    98.2MiB/s    96.3MiB/s |   153.2MiB/s   137.6MiB/s | count 17.77x encode 15.92x
+p50k_edit/special_tokens        0.220 |   154.7MiB/s     7.6MiB/s           - |   137.4MiB/s     7.6MiB/s           - |    93.1MiB/s    87.6MiB/s |   154.8MiB/s   154.6MiB/s | count 20.38x encode 18.11x
+
+Focused reruns with same settings, one workload per command. Excluded from 38-row summary.
+Encoding MiB/s                      Rust   MAGI2   MAGI3
+o200k/multilingual                 119.5    72.8    93.1
+o200k/random_cjk_ineligible        137.3    96.7    90.5
+o200k/source_1MiB                  182.2    90.1   178.9
+p50k/source_1MiB                   159.3    88.4   152.1

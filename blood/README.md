@@ -1,0 +1,130 @@
+# magi-tokenizer in Blood
+
+Native Blood 0.0.19. No Rust library, subprocess, FFI, or third-party package required.
+Rust remains available as reference and benchmark driver. Blood is pre-alpha;
+see [upstream safety notes](https://github.com/anomalyco/blood/blob/v0.0.19/.github/SECURITY.md).
+
+## Build and test
+
+Install [Blood 0.0.19](https://github.com/anomalyco/blood/releases/tag/v0.0.19) and Clang 16+.
+From repository root:
+
+```sh
+(cd blood && blood check && blood lint && blood build --release -o tokenizer)
+blood/tokenizer prepare . blood/tables
+(cd blood && BLOOD_NO_VERDICT_CACHE=1 blood test --release)
+printf %s 'Hello, world!' | blood/tokenizer encode blood/tables o200k_base
+# [13225,11,2375,0]
+```
+
+**Upgrading from MAGI2:** rebuild executable and rerun preparation. MAGI3
+stores all bytes of 3–5 byte keys alongside token IDs. Longer keys still
+require byte comparison. Old files fail the format check.
+
+Run `prepare` before tests and after changing vocabulary data, Unicode tables,
+or table format. It reads four `assets/*.tiktoken` files and numeric Unicode 16
+arrays from `src/unicode_classes.rs`. It checks rank order, token lengths, ordinary
+counts, and merge-pair counts. Only use trusted table files produced by this build.
+For deployment, copy executable, `tables/unicode.bin`, and required vocabulary
+files. See [NOTICE](../NOTICE) and [LICENSE](../LICENSE) for attribution and terms.
+
+## Library
+
+Use `magi` as workspace dependency (`Dep { name: "magi" }`). When adding this
+package to an existing Blood workspace, move `toolchain: "0.0.19"` to workspace
+root. Load tables once with filesystem access. Text operations need no services.
+
+```blood
+let m = magi.Tokenizer.open("blood/tables", .O200kBase)?
+let ids = m.encode_ordinary("Hello, world!")
+let n = m.count_ordinary("Hello, world!")
+let text = m.decode(ids)
+```
+
+| Encoding | Blood variant | Vocabulary file |
+|---|---|---|
+| o200k_base | .O200kBase | o200k_base.bin |
+| o200k_harmony | .O200kHarmony | o200k_base.bin |
+| cl100k_base | .Cl100kBase | cl100k_base.bin |
+| r50k_base | .R50kBase | r50k_base.bin |
+| p50k_base | .P50kBase | p50k_base.bin |
+| p50k_edit | .P50kEdit | p50k_base.bin |
+
+* `m.pieces(text)` returns a cursor. Call `next()` for borrowed text pieces.
+* `encode_ordinary` treats special spellings as text. `encode_ordinary_into(text, mut ids)` appends to caller storage.
+* `encode_with_special_tokens` recognizes every special. `encode_allowing_special(text, allowed)` recognizes only listed names; unknown names have no effect.
+* `encode(text, allowed)` returns a result. First disallowed special → `DisallowedSpecialToken` with `token` spelling and `position` in UTF-8 bytes.
+* Replace `encode` with `count` for each mode except `_into`. Count does not build an output list.
+* `token_bytes(id)` and `decode_bytes(ids)` return `.None` for unknown IDs. `decode(ids)` also rejects invalid UTF-8.
+* Read `m.encoding.ordinary_token_count()` and `m.special_tokens` (sorted `text`, `id` entries) instead of Rust module constants.
+
+## Performance design
+
+* Lookup hits and two-byte misses bypass merge buffers. Up to 24 bytes,
+  shift adjacent ranks in small stack arrays. For 25–128 bytes, keep linked
+  token slots and reduce eight ranks at once with Blood SIMD. Each priority
+  packs rank above original slot number, so equal ranks select leftmost pair.
+  Refresh only blocks containing changed edges. Larger windows and fallback
+  still use the byte-only tournament.
+* After a scalar prefix, scanner skips complete 16-byte lowercase ASCII or
+  space blocks when those bytes belong to the same scanner alternative.
+  Mixed blocks return to scalar handling. Window stitching reads one byte
+  per token from a length index (one additional byte per ordinary ID).
+
+## Compare performance
+
+From repository root after build and preparation:
+
+```sh
+MAGI_TOKENIZER_SOURCE=src:bench/src MAGI_TOKENIZER_BLOOD=blood \
+  cargo run --release -p magi-tokenizer-bench -- bench
+blood/tokenizer startup blood/tables
+/usr/bin/time -l blood/tokenizer memory blood/tables 1 count window
+```
+
+For side-by-side Blood builds, also set `MAGI_TOKENIZER_BLOOD_BASELINE` to
+the earlier executable path. Prepare its matching tables in a `tables`
+directory next to that executable, separate from current tables. This
+optional executable receives the same data and runs first. Only use
+trusted executables. Binaries and generated tables are not tracked.
+
+Append a filter such as `o200k/long_runs` to `bench` for a focused run. Omit
+`MAGI_TOKENIZER_BLOOD` for Rust-only comparisons. Set it only to a trusted
+build directory: benchmark sends selected inputs and reference results to
+that executable on stdin. It does not write corpus files. Memory probe accepts
+`count|encode` and `window|fallback`. Blood uses 64-bit fallback indices at
+all sizes; memory use differs from Rust's compact fallback for small inputs.
+
+[Measured results](bench-results.txt) use release builds on Apple M5 Pro,
+macOS 27.0.1 arm64, Blood 0.0.19, rustc 1.99.1, tiktoken-rs 0.12.0 and
+bpe-openai 0.3.2. Each value shows input MiB/s, higher is faster. Source
+workload names specify size limits, not actual sizes. Read MiB column for
+actual bytes. No optional fixture or session data supplied. This is not a
+release certification.
+
+| Comparison | Shared rows | Blood count | Blood encode |
+|---|---:|---:|---:|
+| Original Blood port (MAGI2) | 38 | 1.71× | 1.65× |
+| Rust magi-tokenizer | 38 | 1.03× | 0.99× |
+| tiktoken-rs | 38 | 15.18× | 13.20× |
+| bpe-openai | 16 | 3.65× | 3.90× |
+
+Each ratio is the median of Blood throughput divided by peer throughput
+per row, from displayed numbers. Optimized Blood encoded faster than original
+Blood on 35 of 38 rows and faster than Rust on 17. These runs used separate
+timing blocks. Loads varied enough to reverse some results. On focused reruns,
+the two source encoders were close on o200k (178.9 MiB/s Blood, 182.2 Rust).
+Only the random o200k CJK slowdown persisted among the three regressions
+against original Blood. See end of results file for repeats, excluded from
+summary ratios. Do not infer a general winner from small differences.
+
+Rust constructs identical inputs for all participants. Blood checks IDs against
+tiktoken-rs, piece lengths against Rust, counts against ID lengths, and decoded
+text against input. Special workload also checks allow-lists, strict errors and
+all Harmony spellings. Unicode sweep and forced fallback run without timing.
+Both timers report median of five samples of at least 150 ms, alternating
+operation order. Blood measures in its own process, separately from Rust.
+Startup, table loading, input transfer and validation stay outside throughput
+timers. `startup` includes table loading. tiktoken-rs uses encode for count.
+Harmony and p50k_edit share ordinary paths with their base encodings and only
+time special handling. Final speedup columns refer to Rust, not Blood.

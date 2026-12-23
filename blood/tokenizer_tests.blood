@@ -455,3 +455,47 @@ test "vector length loading rejects invalid interior offsets at first bad rank" 
         }
     }
 }
+
+test "borrowed vocabulary indices agree with owned indices including p50k gap" {
+    provide { std.sys.Host } {
+        let encodings: Vec<Encoding> = [.O200kBase, .O200kHarmony, .Cl100kBase, .R50kBase, .P50kBase, .P50kEdit]
+        for e in encodings {
+            let s = spec(e)
+            let name = s.name
+            let file = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str("tables/$name.bin"))?
+            defer std.ReadMap.close(move file)?
+            let bytes = file.view_of()
+            let m = Tokenizer.from_vocabulary("tables", e, bytes)?
+            let owned = Tokenizer.open("tables", e)?
+            assert m.tables.blob.len() == 0
+            assert m.tables.single == owned.tables.single
+            assert m.tables.double == owned.tables.double
+            assert m.tables.lengths == owned.tables.lengths
+            let end = m.tables.data_at + std.bytes.load_u32_le(bytes, m.tables.data_at-4).to_u64()
+            let legacy = Tokenizer.from_vocabulary("tables", e, bytes[..end])?
+            let text = "Hello, 你好世界! <|endoftext|>"
+            let ids = owned.encode_with_special_tokens(text)
+            assert m.encode_with_special_tokens(text) == ids
+            assert legacy.encode_with_special_tokens(text) == ids
+            assert m.decode(ids) == .Some(text.clone())
+        }
+    }
+}
+
+test "window cache verifies differing interiors after same slot selection" {
+    provide { std.sys.Host } {
+        let m = Tokenizer.open("tables", .O200kBase)?
+        let a = std.text.repeat("a", 128)
+        let edge = std.text.repeat("a", 8)
+        let middle = std.text.repeat("b", 112)
+        let text = "$a$edge$middle$edge"
+        let b: [u8] = text
+        assert window_slot(b[..128]) == window_slot(b[128..])
+        let w = Window {}
+        merge_window(m.tables, b, mut w, 0, 128)
+        merge_window(m.tables, b, mut w, 128, 256)
+        let expected: Vec<u32> = []
+        let _count = whole(m.tables, b[128..], mut expected, true)
+        assert w.ids == expected
+    }
+}

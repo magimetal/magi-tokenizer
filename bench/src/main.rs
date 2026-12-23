@@ -2,6 +2,7 @@
 // r50k_base, p50k_base and p50k_edit.
 //
 //   cargo run --release -p magi-tokenizer-bench -- bench [filter]  # throughput, all three tokenizers
+//   MAGI_TOKENIZER_BLOOD=blood cargo run --release -p magi-tokenizer-bench -- verify [filter]  # parity only
 //   cargo run --release -p magi-tokenizer-bench -- startup <magi|tiktoken|bpe-openai>  # one first-call timing
 //   cargo run --release -p magi-tokenizer-bench -- memory <MiB> <count|encode> <window|fallback>  # one long piece;
 //       run under `/usr/bin/time -l` (macOS) or `/usr/bin/time -v` (Linux) for peak RSS
@@ -33,10 +34,11 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 fn main() -> Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        Some("bench") => bench(args.get(1).map(String::as_str)),
+        Some("bench") => bench(args.get(1).map(String::as_str), false),
+        Some("verify") if args.len() <= 2 => bench(args.get(1).map(String::as_str), true),
         Some("startup") => startup(args.get(1).map(String::as_str).unwrap_or("magi")),
         Some("memory") if args.len() == 4 => measure_long_piece_memory(&args[1], &args[2], &args[3]),
-        _ => Err("usage: magi-tokenizer-bench bench [filter] | \
+        _ => Err("usage: magi-tokenizer-bench bench [filter] | verify [filter] | \
                   startup <magi|tiktoken|bpe-openai> | memory <MiB> <count|encode> <window|fallback>"
             .into()),
     }
@@ -442,7 +444,10 @@ fn check_exact(encoding: &Encoding, workload: &str, texts: &[String]) {
     }
 }
 
-fn bench(filter: Option<&str>) -> Result<()> {
+fn bench(filter: Option<&str>, verify: bool) -> Result<()> {
+    if verify && env::var_os("MAGI_TOKENIZER_BLOOD").is_none_or(|dir| dir.is_empty()) {
+        return Err("verify requires MAGI_TOKENIZER_BLOOD pointing to a trusted Blood build".into());
+    }
     let source = source_text();
     let mut workloads: Vec<(&str, Vec<String>)> = vec![
         ("source_1MiB", vec![source[..source.floor_char_boundary(1 << 20)].to_owned()]),
@@ -464,7 +469,12 @@ fn bench(filter: Option<&str>) -> Result<()> {
             "MAGI_TOKENIZER_ASSETS unset: skipping fixture_200k and session_snapshots; a release needs a full run with them"
         ),
     }
-    let selected = |name: &str| filter.is_none_or(|filter| name.contains(filter));
+    let mut checked = 0;
+    let mut selected = |name: &str| {
+        let matches = filter.is_none_or(|filter| name.contains(filter));
+        checked += usize::from(matches);
+        matches
+    };
     // Checked but not timed: too slow for tiktoken to time, or measuring a forced path.
     let sweep = unicode_sweep();
     let long_pieces: Vec<String> = long_runs().into_iter().chain(long_unrepeated_pieces()).collect();
@@ -472,7 +482,8 @@ fn bench(filter: Option<&str>) -> Result<()> {
         let name = format!("{}/unicode_sweep", encoding.name);
         if selected(&name) {
             check_exact(encoding, "unicode_sweep", &sweep);
-            let result = blood::compare(encoding, &sweep, "check")?;
+            let mode = if verify { "verify" } else { "check" };
+            let result = blood::compare(encoding, &sweep, mode)?;
             println!("{name}: exact ids for {} texts{result}", sweep.len());
         }
         let name = format!("{}/forced_fallback", encoding.name);
@@ -482,31 +493,14 @@ fn bench(filter: Option<&str>) -> Result<()> {
             check_exact(encoding, "forced_fallback", &long_pieces);
             harness::fail_window_merge_after_stitches(None);
             assert!(harness::fallback_pieces() > 0, "{name}: no piece fell back");
-            let result = blood::compare(encoding, &long_pieces, "fallback")?;
+            let mode = if verify { "verify-fallback" } else { "fallback" };
+            let result = blood::compare(encoding, &long_pieces, mode)?;
             println!("{name}: exact ids for {} texts, {} fallbacks{result}", long_pieces.len(), harness::fallback_pieces());
         }
     }
-    let extra = if env::var_os("MAGI_TOKENIZER_BLOOD").is_none() {
-        ""
-    } else if env::var_os("MAGI_TOKENIZER_BLOOD_BASELINE").is_some() {
-        "    base cnt    base enc |   blood cnt   blood enc |"
-    } else {
-        "   blood cnt   blood enc |"
-    };
-    let batch = if !extra.is_empty() && env::var_os("MAGI_TOKENIZER_BLOOD_BATCH").is_some() {
-        "   batch cnt   batch enc |"
-    } else {
-        ""
-    };
-    let document = if !extra.is_empty() && env::var_os("MAGI_TOKENIZER_BLOOD_DOCUMENT").is_some() {
-        "     doc cnt     doc enc |"
-    } else {
-        ""
-    };
-    println!(
-        "{:<27} {:>9} | {:>11} {:>11} {:>11} | {:>11} {:>11} {:>11} |{extra}{batch}{document} speedup vs tiktoken / bpe-openai",
-        "encoding/workload", "MiB", "magi cnt", "tiktok cnt", "bpeoai cnt", "magi enc", "tiktok enc", "bpeoai enc"
-    );
+    if !verify {
+        print_timing_header();
+    }
     for encoding in &encodings() {
         for (workload, texts) in &workloads {
             let name = format!("{}/{workload}", encoding.name);
@@ -514,6 +508,16 @@ fn bench(filter: Option<&str>) -> Result<()> {
                 continue;
             }
             check_exact(encoding, workload, texts);
+            if verify {
+                if let Some(bpe) = encoding.bpe_openai {
+                    for text in texts {
+                        assert_eq!(bpe.count(text.as_str()), (encoding.count)(text), "{name}: bpe-openai count differs");
+                    }
+                }
+                let result = blood::compare(encoding, texts, "verify")?;
+                println!("{name}: exact ids for {} texts{result}", texts.len());
+                continue;
+            }
             if let Some(timed_by) = encoding.ordinary_timed_by {
                 let result = blood::compare(encoding, texts, "check")?;
                 println!("{name:<27} exact ids for {} texts{result}; same ordinary encoding as {timed_by}, not timed", texts.len());
@@ -579,6 +583,11 @@ fn bench(filter: Option<&str>) -> Result<()> {
             let expected = encoding.tiktoken.encode_with_special_tokens(&text);
             assert_eq!((encoding.encode_with_special_tokens)(&text), expected, "{name}: ids differ");
             assert_eq!((encoding.count_with_special_tokens)(&text), expected.len(), "{name}: count differs");
+            if verify {
+                let result = blood::compare(encoding, std::slice::from_ref(&text), "verify-special")?;
+                println!("{name}: exact ids and policies{result}");
+                continue;
+            }
             let mib = text.len() as f64 / (1 << 20) as f64;
             let throughput = |micros: f64| mib / (micros / 1e6);
             let extra = blood::compare(encoding, std::slice::from_ref(&text), "special")?;
@@ -602,7 +611,37 @@ fn bench(filter: Option<&str>) -> Result<()> {
             );
         }
     }
+    if verify {
+        if checked == 0 {
+            return Err("verify filter matched no workloads".into());
+        }
+        println!("Verified {checked} encoding/workload combinations without timing.");
+    }
     Ok(())
+}
+
+fn print_timing_header() {
+    let extra = if env::var_os("MAGI_TOKENIZER_BLOOD").is_none() {
+        ""
+    } else if env::var_os("MAGI_TOKENIZER_BLOOD_BASELINE").is_some() {
+        "    base cnt    base enc |   blood cnt   blood enc |"
+    } else {
+        "   blood cnt   blood enc |"
+    };
+    let batch = if !extra.is_empty() && env::var_os("MAGI_TOKENIZER_BLOOD_BATCH").is_some() {
+        "   batch cnt   batch enc |"
+    } else {
+        ""
+    };
+    let document = if !extra.is_empty() && env::var_os("MAGI_TOKENIZER_BLOOD_DOCUMENT").is_some() {
+        "     doc cnt     doc enc |"
+    } else {
+        ""
+    };
+    println!(
+        "{:<27} {:>9} | {:>11} {:>11} {:>11} | {:>11} {:>11} {:>11} |{extra}{batch}{document} speedup vs tiktoken / bpe-openai",
+        "encoding/workload", "MiB", "magi cnt", "tiktok cnt", "bpeoai cnt", "magi enc", "tiktok enc", "bpeoai enc"
+    );
 }
 
 /// Time from process start-up state to the first finished count, including any table construction.

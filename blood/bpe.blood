@@ -26,6 +26,7 @@ priv fn merge_miss(t: Tables, b: [u8], mut out: Vec<u32>, emit: bool) -> u64 {
 
 @inline(never)
 priv fn shifting(t: Tables, b: [u8], mut out: Vec<u32>, emit: bool) -> u64 {
+    let bytes = storage(t)
     let tokens: [u32; 24] = [0; 24]
     let ranks: [u32; 24] = [0; 24]
     let n: u64 = 0
@@ -34,11 +35,11 @@ priv fn shifting(t: Tables, b: [u8], mut out: Vec<u32>, emit: bool) -> u64 {
     let single = true
     while i < b.len() {
         let x = b[i].to_u64()
-        let part: (u32, u64) = if x >= 194 { premerged(t, b, i) } else { (NONE, 1) }
+        let part: (u32, u64) = if x >= 194 { premerged(bytes, b, i) } else { (NONE, 1) }
         tokens[n] = if part.0 == NONE { t.single[x] } else { part.0 }
         if n > 0 {
             ranks[n-1] = if single && part.1 == 1 { t.double[previous * 256 + x] }
-                else { table_rank(t, tokens[n-1], tokens[n]) }
+                else { pair_rank(t, bytes, tokens[n-1], tokens[n]) }
         }
         single = part.1 == 1
         previous = x
@@ -61,8 +62,8 @@ priv fn shifting(t: Tables, b: [u8], mut out: Vec<u32>, emit: bool) -> u64 {
             tokens[j] = tokens[j+1]
             ranks[j] = ranks[j+1]
         }
-        if at > 0 { ranks[at-1] = table_rank(t, tokens[at-1], best) }
-        if at + 1 < n { ranks[at] = table_rank(t, best, tokens[at+1]) }
+        if at > 0 { ranks[at-1] = pair_rank(t, bytes, tokens[at-1], best) }
+        if at + 1 < n { ranks[at] = pair_rank(t, bytes, best, tokens[at+1]) }
     }
     if emit {
         for j in 0..n { out.push(tokens[j]) }
@@ -87,6 +88,7 @@ priv fn block_min(keys: [u32], i: u64) -> u32 {
 // to be reduced again, usually just one block.
 @inline(never)
 priv fn linked(t: Tables, b: [u8], mut out: Vec<u32>, emit: bool) -> u64 {
+    let bytes = storage(t)
     let ids: [u32; 128] = [0; 128]
     let prev: [u8; 128] = [0; 128]
     let next: [u8; 128] = [0; 128]
@@ -105,13 +107,31 @@ priv fn linked(t: Tables, b: [u8], mut out: Vec<u32>, emit: bool) -> u64 {
         let i: u64 = 0
         let previous: u64 = 0
         let single = true
+        // Consecutive three-byte scalars have a known left boundary.
+        // Stop at the first partial, missing or unsafe merge, then resume
+        // normal byte handling at that same position.
+        while i + 3 < b.len() {
+            let word = std.bytes.load_u32_le(b, i)
+            if (word & 0xc0c0c0f0) != 0xc08080e0 { break }
+            let cp = ((word & 15) << 12) | ((word >> 2) & 4032) | ((word >> 16) & 63)
+            if cp < 2048 { break }
+            let id = std.bytes.load_u32_le(bytes, 5 + 4 * cp.to_u64())
+            if id > 0x3ffff { break }
+            let join = 65536 + (((word >> 10) & 4032) | ((word >> 24) & 63)).to_u64()
+            if std.bytes.load_u32_le(bytes, 5 + 4 * join) < id { break }
+            ids[n] = id
+            if n > 0 { keys[n-1] = priority(pair_rank(t, bytes, ids[n-1], id), n-1) }
+            single = false
+            n += 1
+            i += 3
+        }
         while i < b.len() {
             let x = b[i].to_u64()
-            let part = premerged(t, b, i)
+            let part = premerged(bytes, b, i)
             ids[n] = if part.0 == NONE { t.single[x] } else { part.0 }
             if n > 0 {
                 let rank = if single && part.1 == 1 { t.double[previous * 256 + x] }
-                    else { table_rank(t, ids[n-1], ids[n]) }
+                    else { pair_rank(t, bytes, ids[n-1], ids[n]) }
                 keys[n-1] = priority(rank, n-1)
             }
             single = part.1 == 1
@@ -145,11 +165,11 @@ priv fn linked(t: Tables, b: [u8], mut out: Vec<u32>, emit: bool) -> u64 {
         keys[i] = NONE
         if right < n {
             prev[right] = i.to_u8()
-            keys[i] = priority(table_rank(t, id, ids[right]), i)
+            keys[i] = priority(pair_rank(t, bytes, id, ids[right]), i)
         }
         if i > 0 {
             let left = prev[i].to_u64()
-            keys[left] = priority(table_rank(t, ids[left], id), left)
+            keys[left] = priority(pair_rank(t, bytes, ids[left], id), left)
             if left / 8 != i / 8 { mins[left / 8] = block_min(keys, left) }
         }
         if removed / 8 != i / 8 { mins[removed / 8] = block_min(keys, removed) }
@@ -167,6 +187,7 @@ priv fn linked(t: Tables, b: [u8], mut out: Vec<u32>, emit: bool) -> u64 {
 }
 
 priv fn compact(t: Tables, mut ids: [u32], mut keys: [u32], n: u64, mut out: Vec<u32>, emit: bool) -> u64 {
+    let bytes = storage(t)
     let live = std.u64.MAX >> (64 - n)
     let count = n
     loop {
@@ -188,11 +209,11 @@ priv fn compact(t: Tables, mut ids: [u32], mut keys: [u32], n: u64, mut out: Vec
         ids[i] = id
         keys[removed] = NONE
         keys[i] = NONE
-        if rest != 0 { keys[i] = priority(table_rank(t, id, ids[rest.trailing_zeros()]), i) }
+        if rest != 0 { keys[i] = priority(pair_rank(t, bytes, id, ids[rest.trailing_zeros()]), i) }
         if i > 0 {
             let before = live & ((1 << i) - 1)
             let left = 63 - before.leading_zeros()
-            keys[left] = priority(table_rank(t, ids[left], id), left)
+            keys[left] = priority(pair_rank(t, bytes, ids[left], id), left)
         }
         count -= 1
     }
@@ -243,6 +264,7 @@ priv fn update(keys: [u32], mut tree: Vec<u64>, block: u64) {
 }
 
 priv fn whole(t: Tables, b: [u8], mut out: Vec<u32>, emit: bool) -> u64 {
+    let bytes = storage(t)
     let n = b.len()
     if n == 0 { return 0 }
     let blocks = (n + 15) / 16
@@ -274,11 +296,11 @@ priv fn whole(t: Tables, b: [u8], mut out: Vec<u32>, emit: bool) -> u64 {
         if right < n {
             let next = parts[right] & 0x3ffff
             parts[right] = (len.to_u32() << 18) | next
-            keys[i] = fallback_key(table_rank(t, id, next), i)
+            keys[i] = fallback_key(pair_rank(t, bytes, id, next), i)
         }
         if i > 0 {
             let left = i - (parts[i] >> 18).to_u64()
-            keys[left] = fallback_key(table_rank(t, parts[left] & 0x3ffff, id), left)
+            keys[left] = fallback_key(pair_rank(t, bytes, parts[left] & 0x3ffff, id), left)
             if left / 16 != i / 16 { update(keys, mut tree, left / 16) }
         }
         if removed / 16 != i / 16 { update(keys, mut tree, removed / 16) }
@@ -300,19 +322,10 @@ priv struct Window { start: u64 = 0, end: u64 = 0, ids: Vec<u32> = [] }
 @derive(Copy)
 priv struct Pending { id: u32, end: u64 }
 
-@overflow(wrap)
+// Sample ends for the slot only. merge_window verifies the entire span.
+@inline(always)
 priv fn window_slot(b: [u8]) -> u64 {
-    let hash = b.len()
-    let i: u64 = 0
-    while i + 8 <= b.len() {
-        hash = (((hash << 5) | (hash >> 59)) ^ std.bytes.load_u64_le(b, i)) * 0x9e3779b97f4a7c15
-        i += 8
-    }
-    while i < b.len() {
-        hash = (((hash << 5) | (hash >> 59)) ^ b[i].to_u64()) * 0x9e3779b97f4a7c15
-        i += 1
-    }
-    hash >> 60
+    slot(fingerprint(b), 4)
 }
 
 priv fn merge_window(t: Tables, b: [u8], mut w: Window, start: u64, end: u64) {

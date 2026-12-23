@@ -28,6 +28,29 @@ counts, and merge-pair counts. Use only trusted tables from compatible builds.
 For deployment, copy executable, `tables/unicode.bin`, and required vocabulary
 files. See [NOTICE](../NOTICE) and [LICENSE](../LICENSE) for attribution and terms.
 
+## Verify on another host
+
+Build and prepare on target host with Blood 0.0.19. From repository root,
+run native tests above, then compare against Rust without throughput timing:
+
+~~~sh
+MAGI_TOKENIZER_BLOOD=blood BLOOD_THREADS=4 \
+  cargo run --release -p magi-tokenizer-bench -- verify
+~~~
+
+Use a trusted build directory. Leave `MAGI_TOKENIZER_BLOOD_BASELINE` unset
+unless both executables support this verification protocol. Add a substring
+such as `o200k/source` for a focused check. Missing Blood directory, missing
+verification response or zero matching workloads causes an error.
+
+With public inputs, expect 72 encoding/workload combinations across six
+encodings. Checks include token IDs, counts, decoding, scanner boundaries,
+special-token policies, Unicode sweeps and forced fallback. Ordinary checks
+also compare ordered batches or single-document parallel results against
+serial results. No corpus files are written. Run full timed benchmark with
+private fixtures before release. Cross-compiling intermediate code alone
+does not verify runtime behavior on another host.
+
 ## Library
 
 Use `magi` as workspace dependency (`Dep { name: "magi" }`). When adding this
@@ -57,6 +80,43 @@ let text = m.decode(ids)
 * Replace `encode` with `count` for each mode except `_into`. Count does not build an output list.
 * `token_bytes(id)` and `decode_bytes(ids)` return `.None` for unknown IDs. `decode(ids)` also rejects invalid UTF-8.
 * Read `m.encoding.ordinary_token_count()` and `m.special_tokens` (sorted `text`, `id` entries) instead of Rust module constants.
+
+### Fast startup with immutable vocabulary files
+
+Use `Tokenizer.open` for snapshots; it owns its bytes. To avoid reading
+the whole vocabulary on first use, map a **trusted, immutable regular file**
+and lend its bytes to `Tokenizer.from_vocabulary`. Match the encoding and
+vocabulary. This function still reads `unicode.bin` from the directory.
+The caller owns the mapping. Do not write, truncate or regenerate the file
+while mapped. A change to the file can invalidate lookups or crash the
+process. Prepare updates in a separate directory.
+
+~~~blood
+let path = std.path.OsPath.from_str("blood/tables/o200k_base.bin")
+let file = std.sys.Fs.mmap_ro_os(path)?
+defer std.ReadMap.close(move file)?
+let m = magi.Tokenizer.from_vocabulary("blood/tables", .O200kBase, file.view_of())?
+let count = m.count_ordinary("Hello, world!")
+~~~
+
+The close operation can fail with `std.os.Errno`. Keep tokenizer, borrowed
+token bytes and worker calls inside mapping lifetime. No extra package
+permissions needed. Current `prepare` appends an optional `IDX1` section to
+MAGI4 files. It contains short-token ranks and lengths. Borrowed mode trusts
+these prepared indices. Older tables without this section rebuild indices
+at open. Existing MAGI4 readers stop at the last token offset. Extra storage:
+263,172 bytes plus one byte per ordinary rank slot per vocabulary.
+
+~~~sh
+blood/tokenizer startup-mapped blood/tables
+echo 'Hello, world!' | blood/tokenizer encode-mapped blood/tables o200k
+MAGI_TOKENIZER_BLOOD=blood MAGI_TOKENIZER_BLOOD_MAPPED=1 BLOOD_THREADS=4 \
+  cargo run --release -p magi-tokenizer-bench -- verify
+~~~
+
+The same variable selects mapped mode in `bench`. It does not change the
+baseline executable. Use `MAGI_TOKENIZER_BLOOD_BASELINE=blood/tokenizer`
+to check owned and mapped modes together.
 
 ## One large document
 
@@ -146,6 +206,29 @@ from 341.1 to 957.3 MiB/s for p50k. These results apply to repeated text,
 not arbitrary documents. Use filter `long_runs` with the command below.
 The baseline includes single-document support, but neither build uses
 parallel workers for these measurements.
+
+### Mapped startup and random CJK
+
+[Release measurements](mapped-results.txt) on Apple M5 Pro. Medians from
+nine fresh processes, warm filesystem cache, o200k open plus first count.
+Peak resident memory covers this small input, not a fully active vocabulary.
+
+| Mode | First count (ms) | Peak resident MiB |
+|---|---:|---:|
+| Before changes, owned | 2.016 | 17.22 |
+| Current, owned | 2.167 | 17.67 |
+| Mapped, original MAGI4 | 0.554 | 5.09 |
+| Mapped, MAGI4 with prepared indices | 0.349 | 3.52 |
+| Rust, built-in tables | 0.022 | 2.44 |
+
+Window cache now samples both ends, then checks every byte on a candidate
+hit. For runs of three-byte scalars, a single four-byte load checks the
+current scalar and next lead. The same neighbor ranks still govern merges.
+On random o200k CJK, serial encoding rose from 134.6 to 179.6 MiB/s in
+mapped mode versus 167.0 MiB/s in Rust. The owned control rose from 134.0
+to 173.3 MiB/s. Results varied by workload: mapped r50k and p50k source
+encoding fell from 235.2 to 220.7 and 238.5 to 221.4 MiB/s respectively.
+No private fixture or session data available.
 
 ### Startup and low-reuse text
 

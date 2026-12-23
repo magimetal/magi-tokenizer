@@ -84,7 +84,7 @@ priv fn scalar(b: [u8], i: u64, n: u64) -> u64 {
 }
 
 @inline(always)
-priv fn premerged(t: Tables, b: [u8], i: u64) -> (u32, u64) {
+priv fn premerged(bytes: [u8], b: [u8], i: u64) -> (u32, u64) {
     let lead = b[i]
     if lead < 194 || lead >= 240 || (i > 0 && (b[i-1] & 192) != 128) { return (NONE, 1) }
     let len: u64 = if lead < 224 { 2 } else { 3 }
@@ -101,12 +101,12 @@ priv fn premerged(t: Tables, b: [u8], i: u64) -> (u32, u64) {
         cp = (cp << 6) | (third & 63)
         if cp < 2048 { return (NONE, 1) }
     }
-    let id = std.bytes.load_u32_le(t.blob, 5 + cp * 4)
+    let id = std.bytes.load_u32_le(bytes, 5 + cp * 4)
     if id == NONE { return (NONE, 1) }
     if (id & 0x40000) != 0 { return (id & 0x3ffff, 2) }
     if next < b.len() {
         let at = 65536 + crossing(b[next-1], b[next])
-        if std.bytes.load_u32_le(t.blob, 5 + at * 4) < id { return (NONE, 1) }
+        if std.bytes.load_u32_le(bytes, 5 + at * 4) < id { return (NONE, 1) }
     }
     (id, len)
 }

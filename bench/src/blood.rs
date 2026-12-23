@@ -26,11 +26,12 @@ pub(super) fn compare(encoding: &Encoding, texts: &[String], mode: &str) -> Resu
         return Ok(String::new());
     };
     let dir = std::path::Path::new(&dir);
+    let special = matches!(mode, "special" | "verify-special");
     let mut input = Vec::new();
     word(&mut input, texts.len());
     for text in texts {
         string(&mut input, text);
-        if mode == "special" {
+        if special {
             tokens(&mut input, encoding.tiktoken.encode_with_special_tokens(text));
         } else {
             tokens(&mut input, encoding.tiktoken.encode_ordinary(text));
@@ -39,7 +40,7 @@ pub(super) fn compare(encoding: &Encoding, texts: &[String], mode: &str) -> Resu
             }
         }
     }
-    if mode == "special" {
+    if special {
         // Exercise every spelling, including reserved Harmony ids, next to
         // malformed openers and multibyte text. Include the strict success case.
         let mut text = String::from("𐀀<|unknown|>");
@@ -68,19 +69,21 @@ pub(super) fn compare(encoding: &Encoding, texts: &[String], mode: &str) -> Resu
     let mib = texts.iter().map(String::len).sum::<usize>() as f64 / (1 << 20) as f64;
     let mut columns = String::new();
     if let Some(path) = env::var_os("MAGI_TOKENIZER_BLOOD_BASELINE") {
-        columns.push_str(&run(path.as_ref(), encoding, mode, &input, mib)?);
+        columns.push_str(&run(path.as_ref(), encoding, mode, &input, mib, false)?);
     }
-    columns.push_str(&run(&dir.join("tokenizer"), encoding, mode, &input, mib)?);
+    let mapped = env::var_os("MAGI_TOKENIZER_BLOOD_MAPPED").is_some();
+    let exe = dir.join("tokenizer");
+    columns.push_str(&run(&exe, encoding, mode, &input, mib, mapped)?);
     if env::var_os("MAGI_TOKENIZER_BLOOD_BATCH").is_some() && matches!(mode, "ordinary" | "special") {
         if mode == "ordinary" && texts.len() > 1 {
-            columns.push_str(&run(&dir.join("tokenizer"), encoding, "parallel", &input, mib)?);
+            columns.push_str(&run(&exe, encoding, "parallel", &input, mib, mapped)?);
         } else {
             columns.push_str("           -           - |");
         }
     }
     if env::var_os("MAGI_TOKENIZER_BLOOD_DOCUMENT").is_some() && matches!(mode, "ordinary" | "special") {
         if mode == "ordinary" && texts.len() == 1 {
-            columns.push_str(&run(&dir.join("tokenizer"), encoding, "document", &input, mib)?);
+            columns.push_str(&run(&exe, encoding, "document", &input, mib, mapped)?);
         } else {
             columns.push_str("           -           - |");
         }
@@ -88,9 +91,9 @@ pub(super) fn compare(encoding: &Encoding, texts: &[String], mode: &str) -> Resu
     Ok(columns)
 }
 
-fn run(exe: &std::path::Path, encoding: &Encoding, mode: &str, input: &[u8], mib: f64) -> Result<String> {
+fn run(exe: &std::path::Path, encoding: &Encoding, mode: &str, input: &[u8], mib: f64, mapped: bool) -> Result<String> {
     let mut child = Command::new(exe)
-        .arg("bench")
+        .arg(if mapped { "bench-mapped" } else { "bench" })
         .arg(exe.with_file_name("tables"))
         .args([encoding.name, mode])
         .stdin(Stdio::piped())
@@ -102,6 +105,12 @@ fn run(exe: &std::path::Path, encoding: &Encoding, mode: &str, input: &[u8], mib
         return Err(format!("{} {}/{mode}: {}", exe.display(), encoding.name, output.status).into());
     }
     sent?;
+    if matches!(mode, "verify" | "verify-special" | "verify-fallback") {
+        if output.stdout != b"verified\n" {
+            return Err(format!("{}: missing Blood verification response", exe.display()).into());
+        }
+        return Ok(format!("; {} exact", exe.display()));
+    }
     if matches!(mode, "check" | "fallback") {
         return Ok(format!("; {} exact", exe.display()));
     }

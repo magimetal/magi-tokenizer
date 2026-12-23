@@ -8,6 +8,11 @@ priv fn short(t: Tables, b: [u8], mut out: Vec<u32>, emit: bool) -> u64 {
         if emit { out.push(id) }
         return 1
     }
+    merge_miss(t, b, mut out, emit)
+}
+
+@inline(always)
+priv fn merge_miss(t: Tables, b: [u8], mut out: Vec<u32>, emit: bool) -> u64 {
     if b.len() == 2 {
         if emit {
             out.push(t.single[b[0].to_u64()])
@@ -200,66 +205,92 @@ priv fn compact(t: Tables, mut ids: [u32], mut keys: [u32], n: u64, mut out: Vec
     count
 }
 
-// Leaf i starts at byte i. Internal nodes store winning byte positions;
-// compare positions explicitly since n need not be a power of two.
-@derive(Copy)
-priv struct Part { prev: u64, next: u64, id: u32, rank: u32 }
-
-priv fn winner(parts: [Part], tree: [u64], i: u64) -> u64 {
-    let n = parts.len()
-    let a = if i * 2 >= n { i * 2 - n } else { tree[i * 2] }
-    let b = if i * 2 + 1 >= n { i * 2 + 1 - n } else { tree[i * 2 + 1] }
-    if parts[a].rank < parts[b].rank || (parts[a].rank == parts[b].rank && a < b) { a } else { b }
+// Fallback needs full-width positions, but links never span more than
+// one token (128 bytes). Store distance to previous token above current
+// token's 18-bit ID. Forward distance comes from token lengths.
+// Each 16-byte block selects its leftmost minimum with two SIMD loads.
+// Only block winners enter the tree, keeping scratch near 9 bytes/byte.
+@inline(always)
+priv fn fallback_key(rank: u32, pos: u64) -> u32 {
+    if rank == NONE { NONE } else { (rank << 4) | (pos & 15).to_u32() }
 }
 
-priv fn update(parts: [Part], mut tree: Vec<u64>, at: u64) {
-    let i = (at + parts.len()) / 2
-    while i != 0 {
-        tree[i] = winner(parts, tree, i)
+@inline(always)
+priv fn block_winner(keys: [u32], block: u64) -> u64 {
+    let i = block * 16
+    let lo = std.simd.u32x8.load_slice(keys, i)
+    let hi = std.simd.u32x8.load_slice(keys, i+8)
+    i + (lo.min(hi).reduce_min() & 15).to_u64()
+}
+
+// Blocks need not be a power of two. Compare absolute positions on ties.
+@inline(always)
+priv fn winner(keys: [u32], tree: [u64], i: u64) -> u64 {
+    let a = tree[i*2]
+    let b = tree[i*2+1]
+    let x = keys[a] >> 4
+    let y = keys[b] >> 4
+    if x < y || (x == y && a < b) { a } else { b }
+}
+
+priv fn update(keys: [u32], mut tree: Vec<u64>, block: u64) {
+    let i = tree.len() / 2 + block
+    tree[i] = block_winner(keys, block)
+    while i > 1 {
         i /= 2
+        tree[i] = winner(keys, tree, i)
     }
 }
 
 priv fn whole(t: Tables, b: [u8], mut out: Vec<u32>, emit: bool) -> u64 {
     let n = b.len()
-    let parts: Vec<Part> = Vec.with_capacity(n)
-    let tree: Vec<u64> = Vec.filled(n, 0)
+    if n == 0 { return 0 }
+    let blocks = (n + 15) / 16
+    let parts: Vec<u32> = Vec.with_capacity(n)
+    let keys: Vec<u32> = Vec.filled(blocks * 16, NONE)
+    let tree: Vec<u64> = Vec.filled(blocks * 2, 0)
     for i in 0..n {
         let x = b[i].to_u64()
-        let rank = if i + 1 < n { t.double[256 * x + b[i+1].to_u64()] } else { NONE }
-        parts.push(Part { id: t.single[x], rank, prev: if i == 0 { n } else { i-1 }, next: i+1 })
+        parts.push(t.single[x] | (1 << 18))
+        if i + 1 < n { keys[i] = fallback_key(t.double[256 * x + b[i+1].to_u64()], i) }
     }
-    let parent = n
+    for j in 0..blocks { tree[blocks+j] = block_winner(keys, j) }
+    let parent = blocks
     while parent > 1 {
         parent -= 1
-        tree[parent] = winner(parts, tree, parent)
+        tree[parent] = winner(keys, tree, parent)
     }
     let count = n
     while count > 1 {
         let i = tree[1]
-        let id = parts[i].rank
-        if id == NONE { break }
-        let left = parts[i].prev
-        let removed = parts[i].next
-        let right = parts[removed].next
-        parts[removed].rank = NONE
-        parts[i].id = id
-        parts[i].next = right
-        parts[i].rank = if right < n { table_rank(t, id, parts[right].id) } else { NONE }
-        if right < n { parts[right].prev = i }
-        if left < n {
-            parts[left].rank = table_rank(t, parts[left].id, id)
-            update(parts, mut tree, left)
+        if keys[i] == NONE { break }
+        let id = keys[i] >> 4
+        let removed = i + t.lengths[(parts[i] & 0x3ffff).to_u64()].to_u64()
+        let len = t.lengths[id.to_u64()]
+        let right = i + len.to_u64()
+        parts[i] = (parts[i] & 0xfffc0000) | id
+        keys[removed] = NONE
+        keys[i] = NONE
+        if right < n {
+            let next = parts[right] & 0x3ffff
+            parts[right] = (len.to_u32() << 18) | next
+            keys[i] = fallback_key(table_rank(t, id, next), i)
         }
-        update(parts, mut tree, removed)
-        update(parts, mut tree, i)
+        if i > 0 {
+            let left = i - (parts[i] >> 18).to_u64()
+            keys[left] = fallback_key(table_rank(t, parts[left] & 0x3ffff, id), left)
+            if left / 16 != i / 16 { update(keys, mut tree, left / 16) }
+        }
+        if removed / 16 != i / 16 { update(keys, mut tree, removed / 16) }
+        update(keys, mut tree, i / 16)
         count -= 1
     }
     if emit {
         let i: u64 = 0
         while i < n {
-            out.push(parts[i].id)
-            i = parts[i].next
+            let id = parts[i] & 0x3ffff
+            out.push(id)
+            i += t.lengths[id.to_u64()].to_u64()
         }
     }
     count
@@ -373,14 +404,49 @@ priv fn windows(t: Tables, b: [u8], mut out: Vec<u32>, emit: bool, h: Harness) -
     .Some(count + pending.len())
 }
 
+// Local to one ordinary segment. Store positions, not views: output may
+// relocate as it grows. Count-only calls never read or populate token IDs.
+@derive(Copy)
+priv struct PieceHit { start: u64 = 0, output: u64 = 0, len: u8 = 0, count: u8 = 0 }
+
+priv fn cached_merge(t: Tables, b: [u8], start: u64, end: u64, mut cache: Vec<PieceHit>, mut out: Vec<u32>, emit: bool) -> u64 {
+    let piece = b[start..end]
+    if cache.is_empty() { cache = Vec.filled(128, PieceHit {}) }
+    let index = slot(fingerprint(piece), 7)
+    let hit = cache[index]
+    if hit.len.to_u64() == piece.len() && std.bytes.eq(piece, b[hit.start..hit.start+piece.len()]) {
+        let n = hit.count.to_u64()
+        if emit {
+            for j in 0..n {
+                let id = out[hit.output+j]
+                out.push(id)
+            }
+        }
+        return n
+    }
+    let output = out.len()
+    let count = merge_miss(t, piece, mut out, emit)
+    cache[index] = PieceHit { start, output, len: piece.len().to_u8(), count: count.to_u8() }
+    count
+}
+
 priv fn ordinary(m: Tokenizer, b: [u8], mut out: Vec<u32>, emit: bool, mut h: Harness) -> u64 {
     let i: u64 = 0
     let count: u64 = 0
+    let cache: Vec<PieceHit> = []
     while i < b.len() {
         let end = boundary(m.scanner.pattern, m.scanner.classes, b, i)
         let piece = b[i..end]
         if piece.len() <= 128 {
-            count += short(m.tables, piece, mut out, emit)
+            let id = table_lookup(m.tables, piece)
+            if id != NONE {
+                if emit { out.push(id) }
+                count += 1
+            } else if b.len() >= 8192 && piece.len() >= 4 {
+                count += cached_merge(m.tables, b, i, end, mut cache, mut out, emit)
+            } else {
+                count += merge_miss(m.tables, piece, mut out, emit)
+            }
         } else {
             // Keep every stitch observable when testing forced fallback.
             if piece.len() >= 8192 && h.fail_after_stitches.is_none() {

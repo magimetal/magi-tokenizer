@@ -281,3 +281,90 @@ test "reject false repetitions before touching caller output" {
         assert m.encode_ordinary(mid) == expected && m.count_ordinary(mid) == n
     }
 }
+
+test "scalar limits and CJK prefix scan agree with Unicode classes" {
+    provide { std.sys.Host } {
+        let m = Tokenizer.open("tables", .O200kBase)?
+        let bytes: Vec<u8> = [194,128, 223,191, 224,160,128, 239,191,191,
+            240,144,128,128, 244,143,191,191]
+        let points: Vec<u64> = [128, 2047, 2048, 65535, 65536, 1114111]
+        let i: u64 = 0
+        for cp in points {
+            let classes: Vec<u8> = Vec.filled(4992, 0)
+            classes[128 + (cp >> 8)] = 1
+            classes[4736 + (cp & 255)] = 25
+            let a = atom(classes, bytes, i)
+            assert a.flags == 25
+            i += if cp < 2048 { 2 } else if cp < 65536 { 3 } else { 4 }
+            assert a.end == i
+        }
+        let classes = m.scanner.classes
+        for cp in 0x4e00..=0x9fff {
+            let block = classes[128 + (cp >> 8)].to_u64()
+            assert classes[4480 + block * 256 + (cp & 255)] == 25
+        }
+        assert skip_ideographs("一鿿䷿", 0) == 6
+        assert skip_ideographs("你ꀀ", 0) == 3
+        let text = "你好世界一鿿界ABC!"
+        let it = m.pieces(text)
+        assert it.next() == .Some("你好世界一鿿界")
+        assert it.next() == .Some("ABC")
+    }
+}
+
+test "short piece cache verifies collisions and preserves prior output" {
+    provide { std.sys.Host } {
+        let m = Tokenizer.open("tables", .O200kBase)?
+        let a = " 中国文化你你你中国文化"
+        let b = " 中国文化鿿鿿鿿中国文化"
+        assert fingerprint(a) == fingerprint(b)
+        assert m.count_ordinary(a) != m.count_ordinary(b)
+        let middle = std.text.repeat("é", 62)
+        let limit = " ${middle}一"
+        assert limit.len() == 128
+        let pieces = [a.clone(), a, b.clone(), b, limit.clone(), limit]
+        let text = ""
+        let want: Vec<u32> = [42]
+        for i in 0..100 {
+            for piece in pieces {
+                text.push(piece)
+                m.encode_ordinary_into(piece, mut want)
+            }
+        }
+        let got: Vec<u32> = [42]
+        m.encode_ordinary_into(text, mut got)
+        assert got == want
+        assert m.count_ordinary(text) == want.len() - 1
+        m.encode_ordinary_into(text, mut got)
+        assert got.len() == 2 * want.len() - 1
+        for j in 1..want.len() { assert got[want.len()+j-1] == want[j] }
+    }
+}
+
+test "fallback resolves ties across blocks and ignores padded lanes" {
+    provide { std.sys.Host } {
+        let m = Tokenizer.open("tables", .O200kBase)?
+        let t = m.tables
+        let samples = [std.text.repeat(" ", 1201), std.text.repeat("ab", 601),
+            std.text.repeat("你好world!", 120)]
+        for text in samples {
+            let bytes: [u8] = text
+            for size in [0u64, 1, 15, 16, 17, 47, 48, 49, 127, 128, 129, 1023, 1024, 1025, 1201] {
+                let b = bytes[..size]
+                let want: Vec<u32> = [42]
+                let got: Vec<u32> = [42]
+                let h = Harness {}
+                if size > 128 {
+                    let .Some(n) = windows(t, b, mut want, true, h) else { assert false; return }
+                    assert n + 1 == want.len()
+                } else if size > 0 {
+                    let _n = short(t, b, mut want, true)
+                }
+                assert whole(t, b, mut got, true) + 1 == want.len()
+                assert got == want
+                assert whole(t, b, mut got, false) + 1 == want.len()
+                assert got == want
+            }
+        }
+    }
+}

@@ -203,6 +203,27 @@ fn random_text(state: &mut u64, len: usize, alphabet: &[&str]) -> String {
     text
 }
 
+/// Low-reuse control for the five repeating lines in multilingual_text.
+/// Vary word lengths and scripts deterministically, without external data.
+fn multilingual_varied() -> String {
+    let scripts: &[&[&str]] = &[
+        &["你", "他", "经", "起", "中", "日", "新", "花", "国", "语", "世", "界"],
+        &["α", "έ", "μ", "σ", "ι", "ο", "π", "ρ", "ω", "ε", "β", "ν"],
+        &["м", "о", "и", "р", "к", "а", "ж", "п", "в", "ь", "с", "т"],
+        &["ا", "ص", "ب", "ح", "ل", "و", "م", "س", "ر", "ت", "ي", "ة"],
+        &["क", "न", "ि", "त", "ल", "प", "र", "ब", "ह", "ी", "म", "स"],
+    ];
+    let mut state = 0x742d_1a59_f31d_b562;
+    let mut text = String::new();
+    while text.len() < 480 * 1024 {
+        let script = scripts[(state as usize) % scripts.len()];
+        let bytes = 8 + (state >> 32) as usize % 21;
+        text.push_str(&random_text(&mut state, bytes, script));
+        text.push(' ');
+    }
+    text
+}
+
 /// Pieces that defeat window reuse: long random text from small alphabets. Stitch points are found quickly,
 /// but every window is new, so the cache never hits. These are the workloads where window merging costs the most.
 fn long_unrepeated_pieces() -> Vec<String> {
@@ -428,6 +449,7 @@ fn bench(filter: Option<&str>) -> Result<()> {
         ("source_48B_chunks", chunks(&source[..source.floor_char_boundary(256 << 10)], 48)),
         ("source_256B_chunks", chunks(&source[..source.floor_char_boundary(256 << 10)], 256)),
         ("multilingual", vec![multilingual_text()]),
+        ("multilingual_varied", vec![multilingual_varied()]),
         ("scanner_edges", scanner_edge_cases()),
         ("long_runs", long_runs()),
         ("long_unrepeated", long_unrepeated_pieces()),

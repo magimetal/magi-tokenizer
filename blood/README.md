@@ -121,6 +121,14 @@ the machine and timing protocol below, not a parallel Rust comparison.
   space blocks when those bytes belong to the same scanner alternative.
   Mixed blocks return to scalar handling. Window stitching reads one byte
   per token from a length index (one additional byte per ordinary ID).
+* Decode UTF-8 one scalar at a time. On long letter runs, skip complete
+  U+4E00–U+9FFF ideographs by prefix. Tests check every class in this
+  range against Unicode tables.
+* In ordinary segments of at least 8 KiB, remember up to 128 vocabulary
+  misses for pieces of 4–128 bytes, including ASCII identifiers. Allocate
+  cache only on first eligible miss. Check every byte before reuse.
+  Encoding copies IDs by index from earlier output, even after relocation.
+  Counting uses only counts. No cache survives a segment or a call.
 * For pieces of at least 8 KiB, test for periods up to 64 bytes. Verify
   every byte against its shifted counterpart, including partial repeats.
   Encode a bounded sample, then look for identical token IDs at ends one
@@ -138,6 +146,68 @@ from 341.1 to 957.3 MiB/s for p50k. These results apply to repeated text,
 not arbitrary documents. Use filter `long_runs` with the command below.
 The baseline includes single-document support, but neither build uses
 parallel workers for these measurements.
+
+### Source code and whole-piece fallback
+
+[Serial results](source-fallback-results.txt) compare against saved
+multilingual build below. Source input: 0.206 MiB from `src:bench/src`.
+Separate ASCII and Unicode checks in letter and punctuation runs, plus
+reuse of identifier merges, improved full-document encoding:
+
+| Encoding | Before MiB/s | After MiB/s | Rust MiB/s |
+|---|---:|---:|---:|
+| o200k | 205.8 | 220.9 | 217.6 |
+| cl100k | 207.1 | 226.2 | 225.7 |
+| r50k | 185.7 | 233.7 | 216.2 |
+| p50k | 169.1 | 233.2 | 199.7 |
+
+Small chunks bypass cache. Encoding 48-byte chunks slowed by 4% on o200k
+but improved on other vocabularies. Report includes separate comparisons
+against `566f5a3` and repeat measurements after variable system load.
+
+Whole-piece fallback uses 16-position blocks. SIMD finds leftmost minimum
+rank in each block. Tournament compares block winners by rank, then absolute
+byte position. Each 32-bit token slot stores 18-bit ID and distance to
+previous token. Token lengths give forward distances. Scratch storage:
+4 bytes per input byte plus 80 bytes per block, about 9 bytes per input
+byte instead of 32. This excludes input, output and allocator overhead.
+
+For 4 MiB of random `a` and `b` with forced fallback, median encode time
+fell from 995 to 361 ms. Peak resident memory fell from 154.66 to 62.70 MiB.
+Normal window processing does not need this whole-piece allocation.
+
+### Multilingual text, CJK and startup (before source and fallback work)
+
+[Serial results](multilingual-results.txt) compare Blood with commit
+`566f5a3`, Rust and both references on Apple M5 Pro. Across 42 timed
+rows, median Blood/Rust ratios were 1.03× for count and 1.02× for encode.
+Blood encoded faster on 22 rows. Source code slowed down on several rows:
+cl100k single-document source encoding fell from 225.7 to 211.3 MiB/s
+on repeat. No clear overall winner.
+
+Serial encoding, MiB/s (before → after):
+
+| Input | o200k | cl100k | r50k | p50k |
+|---|---:|---:|---:|---:|
+| Five lines repeated 800 times | 109.6 → 287.0 | 123.1 → 232.5 | 131.2 → 200.3 | 129.5 → 202.4 |
+| Varied synthetic words | 44.1 → 44.8 | 55.1 → 53.9 | 66.3 → 63.6 | 66.1 → 66.3 |
+| Random CJK, one long piece | 119.5 → 129.5 | 64.3 → 66.5 | 69.6 → 75.5 | 69.4 → 75.9 |
+
+First two rows use repeat run of `bench multilingual` after unusually low
+o200k baseline in full run. Report retains both runs. Varied workload uses
+deterministic Chinese, Greek, Cyrillic, Arabic and Devanagari sequences.
+It tests low reuse, not natural prose. Random CJK row uses unfiltered run.
+
+Blood now keeps prepared MAGI3 bytes in one buffer instead of copying each
+section. Regenerated tables matched baseline byte for byte. Across seven
+fresh processes, median o200k open plus first count fell from 3.52 to
+2.29 ms. Median peak resident memory fell from 31.63 to 17.23 MiB.
+Rust took 0.022 ms and used 2.41 MiB for this small input. These probes
+exclude process launch time and do not flush filesystem caches. They do
+not measure memory after every table page has been read.
+
+Use commands below with baseline executable from `566f5a3`. Use same current
+benchmark driver for both builds. Private fixtures unavailable for this run.
 
 ## Compare performance (original SIMD milestone, b5d1195)
 
@@ -160,8 +230,8 @@ Append a filter such as `o200k/long_runs` to `bench` for a focused run. Omit
 `MAGI_TOKENIZER_BLOOD` for Rust-only comparisons. Set it only to a trusted
 build directory: benchmark sends selected inputs and reference results to
 that executable on stdin. It does not write corpus files. Memory probe accepts
-`count|encode` and `window|fallback`. Blood uses 64-bit fallback indices at
-all sizes; memory use differs from Rust's compact fallback for small inputs.
+`count|encode` and `window|fallback`. Use `/usr/bin/time -l` on macOS for
+peak resident memory. Rust omits table directory argument.
 
 [Measured results](bench-results.txt) use release builds on Apple M5 Pro,
 macOS 27.0.1 arm64, Blood 0.0.19, rustc 1.99.1, tiktoken-rs 0.12.0 and

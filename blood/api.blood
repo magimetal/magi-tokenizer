@@ -64,7 +64,7 @@ pub fn Tokenizer.pieces(m: Tokenizer, text: str) -> Pieces {
 }
 
 pub fn Tokenizer.token_bytes(m: Tokenizer, id: u32) -> Option<[u8]> {
-    if (id.to_u64() + 1) * 4 < m.tables.offsets.len() {
+    if id.to_u64() < m.tables.lengths.len() {
         let b = table_bytes(m.tables, id)
         if !b.is_empty() { return .Some(b) }
     }

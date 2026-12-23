@@ -3,25 +3,26 @@ namespace magi
 priv const NONE: u32 = 0xffffffff
 priv const MASK: u64 = 0x3ffff
 
+priv const VOCAB_AT: u64 = 5 + (65536 + 4096) * 4
+
 // All offsets are bytes. Keep the index little-endian on disk and probe it
 // directly, without deserializing millions of entries into heap objects.
 priv struct Tables {
     bits: u64,
-    offsets: std.bytes.Bytes,
-    data: std.bytes.Bytes,
-    vocab: std.bytes.Bytes,
-    pairs: std.bytes.Bytes,
+    blob: std.bytes.Bytes,
+    pairs_at: u64,
+    offsets_at: u64,
+    data_at: u64,
     single: Vec<u32>,
     double: Vec<u32>,
     lengths: Vec<u8>,
-    premerged: std.bytes.Bytes,
 }
 
 priv fn table_bytes(t: Tables, id: u32) -> [u8] {
-    let i = id.to_u64() * 4
-    let a = std.bytes.load_u32_le(t.offsets, i).to_u64()
-    let b = std.bytes.load_u32_le(t.offsets, i + 4).to_u64()
-    t.data.view_range(a, b)
+    let i = t.offsets_at + id.to_u64() * 4
+    let a = std.bytes.load_u32_le(t.blob, i).to_u64()
+    let b = std.bytes.load_u32_le(t.blob, i + 4).to_u64()
+    t.blob.view_range(t.data_at + a, t.data_at + b)
 }
 
 @overflow(wrap)
@@ -64,13 +65,13 @@ priv fn table_lookup(t: Tables, b: [u8]) -> u32 {
     let i = slot(key, t.bits)
     let tag = vocab_tag(key, b.len())
     loop {
-        let entry = std.bytes.load_u64_le(t.vocab, i * 8)
+        let entry = std.bytes.load_u64_le(t.blob, VOCAB_AT + i * 8)
         if entry == 0 { return NONE }
         if (entry & 0xfffffffffffc0000) == tag {
             let id = (entry & MASK).to_u32()
             if b.len() <= 5 || std.bytes.eq(table_bytes(t, id), b) { return id }
         }
-        i = (i + 1) & (t.vocab.len() / 8 - 1)
+        i = (i + 1) & ((1 << t.bits) - 1)
     }
 }
 
@@ -79,28 +80,31 @@ priv fn table_rank(t: Tables, left: u32, right: u32) -> u32 {
     let key = (left.to_u64() << 18) | right.to_u64()
     let i = slot(key, t.bits + 1)
     loop {
-        let entry = std.bytes.load_u64_le(t.pairs, i * 8)
+        let entry = std.bytes.load_u64_le(t.blob, t.pairs_at + i * 8)
         if entry == 0 { return NONE }
         if entry >> 18 == key { return (entry & MASK).to_u32() }
-        i = (i + 1) & (t.pairs.len() / 8 - 1)
+        i = (i + 1) & ((2 << t.bits) - 1)
     }
 }
 
-priv fn insert(mut table: std.bytes.Bytes, start: u64, entry: u64) {
-    let i = start
-    while std.bytes.load_u64_le(table, i * 8) != 0 {
-        i = (i + 1) & (table.len() / 8 - 1)
+priv fn insert(mut table: std.bytes.Bytes, base: u64, bits: u64, key: u64, entry: u64) {
+    let i = slot(key, bits)
+    while std.bytes.load_u64_le(table, base + i * 8) != 0 {
+        i = (i + 1) & ((1 << bits) - 1)
     }
-    table.put_u64_le(i * 8, entry)
+    table.put_u64_le(base + i * 8, entry)
 }
 
-priv fn Tables.empty(bits: u64) -> Tables {
+// Generation and loading use the same MAGI3 section boundaries.
+priv fn Tables.empty(s: Spec) -> Tables {
+    let n: u64 = 8 << s.bits
+    let end = s.count + (if s.name == "p50k_base" { 1 } else { 0 })
+    let offsets_at = VOCAB_AT + 3 * n
     Tables {
-        bits, offsets: std.bytes.Bytes.new(), data: std.bytes.Bytes.new(),
-        vocab: std.bytes.Bytes.new(), pairs: std.bytes.Bytes.new(),
+        bits: s.bits, blob: std.bytes.Bytes.new(), pairs_at: VOCAB_AT + n,
+        offsets_at, data_at: offsets_at + (end + 1) * 4,
         single: Vec.filled(256, NONE), double: Vec.filled(65536, NONE),
         lengths: [],
-        premerged: std.bytes.Bytes.new(),
     }
 }
 
@@ -110,15 +114,14 @@ priv fn index_short(mut t: Tables, id: u32, b: [u8]) {
 }
 
 priv fn generate(s: Spec, source: str) -> Vec<u8> fails { Malformed } {
-    let t = Tables.empty(s.bits)
-    t.vocab.resize(8 << s.bits, 0)
-    t.pairs.resize(16 << s.bits, 0)
+    let t = Tables.empty(s)
+    t.blob.resize(t.data_at, 0)
     let id: u64 = 0
     let gap = s.name == "p50k_base"
     for line in std.text.split_views(source, "\n") {
         if line.is_empty() { continue }
         if gap && id == 50256 {
-            t.offsets.push_u32_le(t.data.len().to_u32())
+            t.blob.put_u32_le(t.offsets_at + id * 4, (t.blob.len() - t.data_at).to_u32())
             id += 1
         }
         let space = line.find(" ") ?? 0
@@ -127,19 +130,20 @@ priv fn generate(s: Spec, source: str) -> Vec<u8> fails { Malformed } {
         }
         let b = std.enc.base64_decode_vec(line[..space], .Standard)?
         if b.is_empty() || b.len() > 128 { fail Malformed { at: id } }
-        t.offsets.push_u32_le(t.data.len().to_u32())
-        t.data.push_bytes(b)
+        t.blob.put_u32_le(t.offsets_at + id * 4, (t.blob.len() - t.data_at).to_u32())
+        t.blob.push_bytes(b)
         index_short(mut t, id.to_u32(), b)
         if b.len() > 2 {
             let key = fingerprint(b)
-            insert(mut t.vocab, slot(key, s.bits), vocab_tag(key, b.len()) | id)
+            insert(mut t.blob, VOCAB_AT, s.bits, key, vocab_tag(key, b.len()) | id)
         }
         id += 1
     }
     if id != s.count + (if gap { 1 } else { 0 }) { fail Malformed { at: id } }
-    t.offsets.push_u32_le(t.data.len().to_u32())
+    t.blob.put_u32_le(t.offsets_at + id * 4, (t.blob.len() - t.data_at).to_u32())
     let pairs: u64 = 0
-    let pair_table = std.mem.take(mut t.pairs)
+    let pair_table = std.bytes.Bytes.new()
+    pair_table.resize(t.offsets_at - t.pairs_at, 0)
     for i in 0..id {
         let b = table_bytes(t, i.to_u32())
         if b.len() < 2 { continue }
@@ -149,46 +153,37 @@ priv fn generate(s: Spec, source: str) -> Vec<u8> fails { Malformed } {
             let right = table_lookup(t, b[j..])
             if right == NONE { continue }
             let key = (left.to_u64() << 18) | right.to_u64()
-            insert(mut pair_table, slot(key, s.bits + 1), (key << 18) | i)
+            insert(mut pair_table, 0, s.bits + 1, key, (key << 18) | i)
             pairs += 1
         }
     }
     if pairs != s.pairs { fail Malformed { at: pairs } }
-    t.pairs = move pair_table
-    let out = std.bytes.Bytes.new()
-    out.push_str("MAGI3")
-    write_premerged(t, id, mut out)
-    out.push_bytes(t.vocab)
-    out.push_bytes(t.pairs)
-    out.push_bytes(t.offsets)
-    out.push_bytes(t.data)
-    std.bytes.Bytes.into_vec(move out)
+    t.blob.copy_from_slice(t.pairs_at, pair_table, 0, pair_table.len())
+    let header = std.bytes.Bytes.new()
+    header.push_str("MAGI3")
+    write_premerged(t, id, mut header)
+    t.blob.copy_from_slice(0, header, 0, VOCAB_AT)
+    std.bytes.Bytes.into_vec(std.mem.take(mut t.blob))
 }
 
-priv fn load_tables(encoding: Encoding, b: [u8]) -> Tables fails { Malformed } {
-    let s = spec(encoding)
-    let t = Tables.empty(s.bits)
-    let n: u64 = 8 << s.bits
-    let end = encoding.ordinary_token_count() + (if s.name == "p50k_base" { 1 } else { 0 })
-    let base: u64 = 5 + (65536 + 4096) * 4
-    let at = base + 3 * n + (end + 1) * 4
-    if b.len() < at || !b.starts_with("MAGI3") { fail Malformed { at: 0 } }
-    t.premerged.push_bytes(b[5..base])
-    t.vocab.push_bytes(b[base..base+n])
-    t.pairs.push_bytes(b[base+n..base+3*n])
-    t.offsets.push_bytes(b[base+3*n..at])
-    t.data.push_bytes(b[at..])
+priv fn load_tables(encoding: Encoding, move b: Vec<u8>) -> Tables fails { Malformed } {
+    let t = Tables.empty(spec(encoding))
+    if b.len() < t.data_at || !std.bytes.eq(b[..5], "MAGI3") { fail Malformed { at: 0 } }
+    t.blob = std.bytes.Bytes.from_vec(move b)
+    let data = t.blob.view_range(t.data_at, t.blob.len())
+    let end = encoding.ordinary_token_count() + (if encoding == .P50kBase || encoding == .P50kEdit { 1 } else { 0 })
     t.lengths = Vec.with_capacity(end)
+    if std.bytes.load_u32_le(t.blob, t.offsets_at) != 0 { fail Malformed { at: 0 } }
+    let a: u64 = 0
     for i in 0..end {
-        let a = std.bytes.load_u32_le(t.offsets, i * 4).to_u64()
-        let z = std.bytes.load_u32_le(t.offsets, i * 4 + 4).to_u64()
-        if z < a || z > t.data.len() || z - a > 128 { fail Malformed { at: i } }
+        let z = std.bytes.load_u32_le(t.blob, t.offsets_at + (i+1) * 4).to_u64()
+        if z < a || z > data.len() || z - a > 128 { fail Malformed { at: i } }
         t.lengths.push((z-a).to_u8())
-        if z - a == 1 { t.single[t.data.view_of()[a].to_u64()] = i.to_u32() }
+        if z - a == 1 { t.single[data[a].to_u64()] = i.to_u32() }
         if z - a == 2 {
-            let d = t.data.view_of()
-            t.double[d[a].to_u64() * 256 + d[a+1].to_u64()] = i.to_u32()
+            t.double[data[a].to_u64() * 256 + data[a+1].to_u64()] = i.to_u32()
         }
+        a = z
     }
     t
 }

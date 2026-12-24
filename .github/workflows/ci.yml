@@ -31,6 +31,7 @@ jobs:
       - run: cargo build -p magi-tokenizer --features r50k_base
       - run: cargo build -p magi-tokenizer --features p50k_base
       - run: cargo build -p magi-tokenizer --features harness
+      - run: cargo test --release --locked --all-features
       - run: cargo run --release --locked --manifest-path examples/rust/Cargo.toml
         working-directory: .
 

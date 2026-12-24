@@ -170,16 +170,35 @@ Names in `allowed` that aren't special tokens for the selected encoding are igno
 If you only need a count, use `count_ordinary`, `count_with_special_tokens`, `count_allowing_special` or `count`.
 Each returns the matching encode function's length without storing a token list. `count` returns the same error as `encode`.
 
+### Parallel ordinary text
+
+Use `encode_ordinary_batch(&[&str])` or `count_ordinary_batch(&[&str])` for independent
+documents. Both return one result per input, in order. For one large document use
+`encode_ordinary_parallel(text)` or `count_ordinary_parallel(text)`. All four functions
+treat special spellings as text. The existing serial functions never start threads.
+
+~~~rust
+let documents = ["Hello, world!", "Hello, 世界!"];
+let counts = magi_tokenizer::count_ordinary_batch(&documents);
+assert_eq!(counts[0], 4);
+~~~
+
+These calls use up to eight workers including the caller, with at least 64 KiB of
+input per planned worker on average. They use scoped threads, not a persistent pool.
+Single documents split only at verified scanner boundaries. If no suitable boundary
+exists, tokenization stays serial. Encoding one document in parallel temporarily
+stores per-worker outputs as well as the final vector. Use serial calls for small
+inputs or if your application already distributes work across threads.
+
 ### Limit untrusted input
 
 Cap input size before calling the library. There is no memory-limit setting.
 
 Encoding allocates 4 bytes per output token, reserving one token per 3 input bytes up front. The whole-piece
-fallback allocates its working memory once: exactly 20 bytes per piece byte (32 for pieces of 4 GiB and more on
-64-bit targets), with O(n log n) runtime
-([#12](https://github.com/magimetal/magi-tokenizer/issues/12)). Measured peak memory was 21 to 22 bytes per piece byte,
-including input. No tested input reaches fallback naturally, but there is no known input condition that rules it out.
-An input cap of N bytes bounds fallback working memory at 20 × N bytes, or 32 × N for N of 4 GiB and more.
+fallback needs about seven scratch bytes per input byte. For a piece of N bytes the
+three arrays request `2 × N + 80 × ceil(N / 16)` bytes, excluding allocator overhead,
+window buffers, input and output. Runtime is O(N log N). A failed stitch can trigger
+fallback even though this is uncommon. Cap the total input across concurrent calls.
 
 ### Binary size and build time
 
@@ -319,7 +338,7 @@ the same program calling `o200k_base`.
 Functions don't panic or loop forever on any `&str` or `u32` token ID, except at these resource limits:
 
 - Out of memory aborts the process. `catch_unwind` cannot catch it. Encoding allocates by token count,
-  and whole-piece fallback allocates 20 bytes per piece byte (32 for pieces of 4 GiB and more on 64-bit targets).
+  and whole-piece fallback allocates about seven bytes per piece byte plus block padding.
 - On 32-bit targets, inputs or pieces of several hundred MiB can request buffers larger than `isize::MAX`,
   which panics. On 64-bit targets, allocation fails first.
 
@@ -336,7 +355,7 @@ The implementations differ in how they get there:
 | --- | --- | --- | --- |
 | Vocabulary setup | Decoded and hashed at run time (37 ms first call) | Built at run time (23 ms first call) | Built by `build.rs` into embedded hash tables; nothing runs at start (0.014 ms first call) |
 | Pretokenizer | `fancy-regex` with lookahead | `regex-automata` with a lookahead workaround | Hand-written scanner (derived from `toks`) with Unicode 16 classes generated from the same `regex` crate version as the reference |
-| Short pieces | Rescans all pair ranks after each merge | Backtracking search over Aho-Corasick automata of the vocabulary | Stack arrays, no allocation; packed rank+position keys with per-block minimums |
+| Short pieces | Rescans all pair ranks after each merge | Backtracking search over Aho-Corasick automata of the vocabulary | Stack merges, packed rank and position, verified cache of repeated misses on large segments |
 | Long pieces | Same rescan: cost grows with the square of the length (14 MiB/s on long runs) | Same backtracking search | Overlapping windows, stitched and cached (924 MiB/s on long runs) |
 | Counting | Encodes, then takes the length | Separate count function | Separate count function; long pieces counted in bounded memory |
 
@@ -414,6 +433,11 @@ See [Provenance](#provenance-and-licensing).
 Most pieces already exist in the vocabulary. One- and two-byte pieces use direct byte and byte-pair tables.
 Longer pieces need one hash-table probe. Either way, a match returns the ID without merging.
 
+For segments of at least 8 KiB, a 128-slot cache remembers the merge result of
+pieces 4–128 bytes long that missed the vocabulary. It allocates on the first such
+miss. Hits require exact byte equality, not just a matching slot. Encoding copies
+IDs from earlier output; counting reuses only the count.
+
 The remaining pieces follow two paths:
 
 - Up to 128 bytes, merging uses fixed stack arrays without allocation. Below 32 bytes, a vectorised minimum
@@ -456,10 +480,15 @@ pair table were designed for magi-tokenizer.
 
 1. Encode the first 128-byte window with the short-piece merge.
 2. Start the next window at an existing token boundary, with about 1/8 of the window overlapping. Encode it exactly.
-3. Find the first matching token ID and end offset in both encodings. One merge-style pass over sorted offsets finds this stitch point.
+3. Walk backwards through pending tokens to locate the overlap. Compare token IDs and byte positions inside it only.
 4. Keep the existing result through that token, then append the remaining tokens from the new window.
 5. If there is no stitch point, double the window and retry, up to 4,096 bytes. If that also fails, merge the whole piece.
 6. After a successful stitch, return to 128-byte windows. Difficult stretches are usually local; each window costs a few microseconds without special data structures.
+
+For pieces of at least 8 KiB, first check for a period of up to 64 bytes. Verify
+the entire shifted input, including the partial tail. Reuse an encoded sample only
+when two shifted copies share a token at the same byte position. The same stitch
+then repeats at each stride. If either check fails, use ordinary windows.
 
 A 16-slot cache reuses window encodings within each piece. A hash match still requires a full byte comparison,
 so collisions cannot change the result. Repetitive input such as `"!@#$%^&*()" × N` reuses merges at each phase
@@ -476,14 +505,15 @@ for merge state and pending tokens. Usually it takes a few KiB. These estimates 
 One call allocates these buffers once and reuses them for every later long piece.
 Whole-piece fallback is the exception: it discards prior output for that piece and allocates by piece length.
 
-Fallback allocates five `u32` arrays once, each as long as the piece: tokens, two links, ranks and a tournament tree.
-The tree selects the lowest rank, breaking ties to the left. This costs exactly 20 bytes of working memory per
-piece byte, regardless of content; pieces of 4 GiB and more on 64-bit targets use `usize` links and indices,
-32 bytes per piece byte. Each merge updates at most three tree paths, giving O(n log n) runtime.
+Fallback stores 16 low ID bits per byte plus a 32-bit key containing rank, position
+within a 16-byte block, previous token length and two high ID bits. Token length
+gives the forward link. A tournament tree compares block winners by rank and
+absolute position. Each merge updates up to three paths in O(log n) time.
 The older binary heap kept stale entries, so its peak memory depended on content
 ([#12](https://github.com/magimetal/magi-tokenizer/issues/12)).
 
-Peak RSS for one random `a`/`b` piece (`magi-tokenizer-bench memory`, ARM64 macOS, fallback forced through `harness`):
+Historical measurements **before compact fallback**, for one random `a`/`b` piece
+(`magi-tokenizer-bench memory`, ARM64 macOS, fallback forced through `harness`):
 
 | Piece | `count` via windows | `count` via fallback | `encode` via windows | `encode` via fallback |
 | ---: | ---: | ---: | ---: | ---: |
@@ -494,8 +524,8 @@ Peak RSS for one random `a`/`b` piece (`magi-tokenizer-bench memory`, ARM64 macO
 RSS includes the input at 1 byte per piece byte. Encoding adds 4 bytes per output token.
 Fallback peaked at 21 to 22 bytes per piece byte, compared with 26 to 27 for the heap, and took 9 to 13 times as long as windows.
 
-The whole-piece merge also handles windows over 128 bytes. At 4 GiB, positions switch from `u32` to `usize`.
-The two link arrays and tree then use 8-byte entries, raising working memory to 32 bytes per piece byte.
+The compact merge also handles windows over 128 bytes. For exceptionally large
+pieces the tree stores full positions and compares ranks indirectly.
 
 </details>
 
@@ -756,14 +786,14 @@ Record the release commit and the successful run in that version's `CHANGELOG.md
 
 - Random CJK pieces made mostly of characters that cannot start whole, such as `你` and `世`, still merge from
   bytes. Performance is about level with bpe-openai, not faster.
-- Without a stitch point within 4,096 bytes, whole-piece fallback needs 20 bytes of working memory per piece
-  byte and takes about 10 times as long as windows (see [fallback costs](#how-it-works)).
+- Without a stitch point within 4,096 bytes, whole-piece fallback needs about seven
+  scratch bytes per piece byte (see [fallback costs](#how-it-works)).
   There is no known input condition that rules it out.
 - Your application must choose the encoding. There is no model-name router
   ([#9](https://github.com/magimetal/magi-tokenizer/issues/9)).
 - Encoding accepts `&str`, not raw bytes ([#11](https://github.com/magimetal/magi-tokenizer/issues/11)).
-- The `usize` index path has not been exercised on a real piece of 4 GiB or more.
-- Speed and memory measurements cover ARM64 macOS only. CI does not compare correctness; run `bench` locally.
+- The indirect tree path for pieces approaching 64 TiB has not been exercised at that size.
+- Speed and memory measurements cover ARM64 macOS only. Run `bench` locally for release checks.
 
 ## Provenance and licensing
 

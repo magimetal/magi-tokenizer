@@ -6,8 +6,19 @@ Notable changes to magi-tokenizer. Versions are published on [crates.io](https:/
 
 ## [Unreleased]
 
+### Added
+
+- All encoding modules now expose `encode_ordinary_batch` and `count_ordinary_batch`
+  for independent documents, and `encode_ordinary_parallel` and `count_ordinary_parallel`
+  for one document. Serial APIs remain single-threaded.
+
 ### Changed
 
+- Reuse verified short merges and periodic token cycles. Scan complete ASCII
+  blocks and CJK runs and compute window positions inside overlaps only.
+- Whole-piece fallback now uses about seven scratch bytes per input byte plus
+  block padding, instead of 20 or 32. The older memory figures below describe
+  earlier changes.
 - The crate now lives in `rust/`. Update local path dependencies to point there.
   The crate name, Cargo features and library API stay the same.
 - `encode`, `count`, `encode_allowing_special` and `count_allowing_special` resolve the allow-list once per call,

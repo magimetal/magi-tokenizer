@@ -133,7 +133,7 @@ fn load_le_padded(bytes: &[u8]) -> u64 {
 }
 
 /// The ordinary token whose bytes are exactly `bytes`, if any.
-#[inline]
+#[inline(always)]
 pub(crate) fn token_id_for_bytes<V: Vocabulary>(bytes: &[u8]) -> Option<u32> {
     let len = bytes.len();
     // One- and two-byte pieces are most pieces in typical text; direct tables skip hashing.

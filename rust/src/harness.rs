@@ -25,6 +25,10 @@ pub(crate) fn window_merge_forced_to_fail(stitches: usize) -> bool {
     stitches >= FAIL_WINDOW_MERGE_AFTER_STITCHES.load(Relaxed)
 }
 
+pub(crate) fn forcing_window_failure() -> bool {
+    FAIL_WINDOW_MERGE_AFTER_STITCHES.load(Relaxed) != usize::MAX
+}
+
 pub(crate) fn record_fallback() {
     FALLBACK_PIECES.fetch_add(1, Relaxed);
 }

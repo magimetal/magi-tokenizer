@@ -18,40 +18,132 @@ const MAX_WINDOW_BYTES: usize = 4096;
 const OVERLAP_DIVISOR: usize = 8;
 
 // Index math below relies on these: short pieces fit stack arrays and u8 links with a power-of-two position mask,
-// a window that misses `done` grows past it after one doubling, and window token ends fit u32.
+// a window that misses 'done' grows past it after one doubling.
 const _: () = {
     assert!(SHORT_PIECE_BYTES.is_power_of_two() && SHORT_PIECE_BYTES <= u8::MAX as usize);
     assert!(crate::table_hash::MAX_TOKEN_BYTES <= SHORT_PIECE_BYTES);
     assert!(FIRST_WINDOW_BYTES >= SHORT_PIECE_BYTES && MAX_WINDOW_BYTES <= u32::MAX as usize);
 };
 
-/// Appends the tokens of `piece` to `out`. `buffers` is scratch space reused across the pieces of one text.
-#[inline]
-pub(crate) fn encode_piece<V: Vocabulary>(piece: &[u8], out: &mut Vec<u32>, buffers: &mut WindowBuffers) {
-    if piece.len() <= SHORT_PIECE_BYTES {
-        encode_short_piece::<V>(piece, out);
-    } else {
-        encode_long_piece::<V>(piece, out, buffers);
-    }
+#[derive(Clone, Copy, Default)]
+struct Hit<'a> {
+    bytes: &'a [u8],
+    output: usize,
+    count: usize,
 }
 
-/// Number of tokens `piece` encodes to. Long pieces are counted in bounded memory unless the whole-piece fallback runs.
+// Cache only misses on large segments. A hit refers to bytes and output within this call;
+// no pointer into the output survives a push, reallocation, or rollback of a later piece.
 #[inline]
-pub(crate) fn count_piece<V: Vocabulary>(piece: &[u8], buffers: &mut WindowBuffers) -> usize {
-    if piece.len() > SHORT_PIECE_BYTES {
-        let mut count = 0;
-        if !merge_in_windows::<V>(piece, buffers, |tokens| count += tokens.len()) {
-            #[cfg(feature = "harness")]
-            crate::harness::record_fallback();
-            count = 0;
-            merge_long_piece::<V>(piece, |_| count += 1);
+pub(crate) fn segment<V: Vocabulary, const EMIT: bool, S: crate::Scanner>(
+    mut pieces: crate::ScannedPieces<'_, S>, len: usize, out: &mut Vec<u32>,
+) -> usize {
+    let mut buffers = WindowBuffers::default();
+    let mut cache = Vec::new();
+    let mut total = 0;
+    while let Some(piece) = pieces.next() {
+        if piece.len() > SHORT_PIECE_BYTES {
+            if EMIT {
+                encode_long_piece::<V>(piece, out, &mut buffers);
+            } else {
+                total += count_long_piece::<V>(piece, &mut buffers);
+            }
+        } else if let Some(id) = token_id_for_bytes::<V>(piece) {
+            if EMIT { out.push(id); }
+            if S::TRIPLES && piece.len() == 3 && piece[0].is_ascii_digit() {
+                total += pieces.digit_groups::<V, EMIT>(out);
+            }
+            total += 1;
+        } else if let &[a, b] = piece {
+            // A two-byte miss has no possible merge. Avoid the short-piece arrays.
+            if EMIT {
+                let singles = V::byte_tokens();
+                out.extend_from_slice(&[singles[a as usize], singles[b as usize]]);
+            }
+            total += 2;
+        } else if len >= 8192 && piece.len() >= 4 {
+            if cache.is_empty() { cache.resize(128, Hit::default()); }
+            let slot = piece_slot(piece);
+            let hit = cache[slot];
+            if hit.bytes == piece {
+                if EMIT { out.extend_from_within(hit.output..hit.output + hit.count); }
+                total += hit.count;
+            } else {
+                let output = out.len();
+                let count = merge_miss::<V, EMIT>(piece, out);
+                cache[slot] = Hit { bytes: piece, output, count };
+                total += count;
+            }
+        } else {
+            total += merge_miss::<V, EMIT>(piece, out);
         }
-        count
-    } else if token_id_for_bytes::<V>(piece).is_some() {
-        1
-    } else {
-        merge_short_piece::<V>(piece, &mut [0u32; SHORT_PIECE_BYTES])
     }
+    total
+}
+
+#[inline]
+fn piece_slot(bytes: &[u8]) -> usize {
+    let a = u32::from_le_bytes(bytes[..4].try_into().unwrap());
+    let b = u32::from_le_bytes(bytes[bytes.len() - 4..].try_into().unwrap());
+    ((a ^ b.rotate_left(13) ^ bytes.len() as u32).wrapping_mul(0x9e37_79b9) >> 25) as usize
+}
+
+#[inline(never)]
+fn merge_miss<V: Vocabulary, const EMIT: bool>(piece: &[u8], out: &mut Vec<u32>) -> usize {
+    let mut tokens = [0; SHORT_PIECE_BYTES];
+    let count = merge_short_piece::<V>(piece, &mut tokens);
+    if EMIT { out.extend_from_slice(&tokens[..count]); }
+    count
+}
+
+// Overlap identical encodings translated by one stride. A shared token at the same
+// absolute byte end proves the stitch; the next stitch is its translation. Both real
+// ends (including a partial final repetition) come from the sample. Never emit on failure.
+fn periodic<V: Vocabulary>(piece: &[u8], buffers: &mut WindowBuffers, out: Option<&mut Vec<u32>>) -> Option<usize> {
+    #[cfg(feature = "harness")]
+    if crate::harness::forcing_window_failure() { return None; }
+    let period = (1..=64).find(|&p| piece[..64] == piece[p..p + 64])?;
+    if piece[period..] != piece[..piece.len() - period] { return None; }
+    let stride = period * 512usize.div_ceil(period);
+    let extra = piece.len() / stride - 2;
+    let sample = &piece[..piece.len() - extra * stride];
+    let mut ids = Vec::new();
+    if !merge_in_windows::<V>(sample, buffers, |part| ids.extend_from_slice(part)) { return None; }
+    let mut left = 0;
+    let mut shifted = stride + ordinary_token_bytes::<V>(ids[0]).len();
+    let mut end = 0;
+    for (right, &id) in ids.iter().enumerate() {
+        end += ordinary_token_bytes::<V>(id).len();
+        while shifted < end {
+            left += 1;
+            shifted += ordinary_token_bytes::<V>(ids[left]).len();
+        }
+        if shifted == end && ids[left] == id {
+            let count = ids.len() + extra * (right - left);
+            if let Some(out) = out {
+                out.reserve(count);
+                out.extend_from_slice(&ids[..=right]);
+                for _ in 0..extra { out.extend_from_slice(&ids[left + 1..=right]); }
+                out.extend_from_slice(&ids[right + 1..]);
+            }
+            return Some(count);
+        }
+    }
+    None
+}
+
+fn count_long_piece<V: Vocabulary>(piece: &[u8], buffers: &mut WindowBuffers) -> usize {
+    if piece.len() >= 8192 && let Some(count) = periodic::<V>(piece, buffers, None) {
+        return count;
+    }
+    let mut count = 0;
+    if !merge_in_windows::<V>(piece, buffers, |tokens| count += tokens.len()) {
+        #[cfg(feature = "harness")]
+        crate::harness::record_fallback();
+        count = 0;
+        merge_long_piece::<V>(piece, |_| count += 1);
+    }
+    count
 }
 
 #[inline]
@@ -59,13 +151,12 @@ fn encode_short_piece<V: Vocabulary>(piece: &[u8], out: &mut Vec<u32>) {
     if let Some(id) = token_id_for_bytes::<V>(piece) {
         out.push(id);
     } else {
-        let mut tokens = [0u32; SHORT_PIECE_BYTES];
-        let count = merge_short_piece::<V>(piece, &mut tokens);
-        out.extend_from_slice(&tokens[..count]);
+        merge_miss::<V, true>(piece, out);
     }
 }
 
 fn encode_long_piece<V: Vocabulary>(piece: &[u8], out: &mut Vec<u32>, buffers: &mut WindowBuffers) {
+    if piece.len() >= 8192 && periodic::<V>(piece, buffers, Some(out)).is_some() { return; }
     let base = out.len();
     if !merge_in_windows::<V>(piece, buffers, |tokens| out.extend_from_slice(tokens)) {
         #[cfg(feature = "harness")]
@@ -85,10 +176,9 @@ const COMMIT_BATCH_TOKENS: usize = 4096;
 /// allocations of the ones before it instead of making its own.
 #[derive(Default)]
 pub(crate) struct WindowBuffers {
-    /// Tokens not yet committed, with the end offset in the piece of each.
+    /// Pending tokens. Reconstruct offsets only inside the overlap.
     tokens: Vec<u32>,
-    ends: Vec<usize>,
-    cache: [MergedWindow; WINDOW_CACHE_SLOTS],
+    cache: Vec<MergedWindow>,
 }
 
 /// Passes the exact encoding of a long piece to `commit`, in order and in batches, as overlapping windows each
@@ -105,15 +195,13 @@ pub(crate) fn merge_in_windows<V: Vocabulary>(
     buffers: &mut WindowBuffers,
     mut commit: impl FnMut(&[u32]),
 ) -> bool {
-    // Only the stretch of pending tokens after a window's start is ever replaced, and windows start at or after
-    // `committed_end`. Cached ranges index an earlier piece, so they are emptied: an empty range never matches.
-    let WindowBuffers { tokens, ends, cache } = buffers;
+    // Cached ranges may point into an earlier piece. Empty ranges cannot match.
+    let WindowBuffers { tokens, cache } = buffers;
     tokens.clear();
-    ends.clear();
+    if cache.is_empty() { cache.resize_with(WINDOW_CACHE_SLOTS, MergedWindow::default); }
     for merged in cache.iter_mut() {
         merged.range = 0..0;
     }
-    let mut committed_end = 0;
     let mut window_bytes = FIRST_WINDOW_BYTES;
     let mut done = 0;
     #[cfg(feature = "harness")]
@@ -124,10 +212,8 @@ pub(crate) fn merge_in_windows<V: Vocabulary>(
             return false;
         }
         // Start the window where a token of the encoding so far starts: the window's merges then begin from the
-        // same position, so its first tokens usually match and stitch immediately. Pending tokens all end after
-        // `committed_end`, and it is at least REACH_BACK_BYTES behind, so it is the right start when none qualify.
-        let first_overlap = ends.partition_point(|&end| end <= done.saturating_sub(window_bytes / OVERLAP_DIVISOR));
-        let start = if first_overlap == 0 { committed_end } else { ends[first_overlap - 1] };
+        // same position. The retained suffix reaches at least as far back as any new window.
+        let (first_overlap, start) = overlap::<V>(tokens, done, window_bytes / OVERLAP_DIVISOR);
         let window = start..(start + window_bytes).min(piece.len());
         // A long first token can pin `start` so the window cannot reach past `done`; grow until it does. Tokens are
         // at most SHORT_PIECE_BYTES long, so this stops well before MAX_WINDOW_BYTES.
@@ -138,21 +224,17 @@ pub(crate) fn merge_in_windows<V: Vocabulary>(
         let bytes = &piece[window.clone()];
         let merged = &mut cache[window_cache_slot(bytes)];
         if piece[merged.range.clone()] != *bytes {
-            merge_window::<V>(bytes, &mut merged.tokens, &mut merged.ends);
+            merge_window::<V>(bytes, &mut merged.tokens);
             merged.range = window.clone();
         }
-        match find_shared_token(tokens, ends, start, &merged.tokens, &merged.ends) {
+        match find_shared_token::<V>(&tokens[first_overlap..], &merged.tokens) {
             Some((done_index, window_index)) => {
-                tokens.truncate(done_index + 1);
-                ends.truncate(done_index + 1);
+                tokens.truncate(first_overlap + done_index + 1);
                 tokens.extend_from_slice(&merged.tokens[window_index + 1..]);
-                ends.extend(merged.ends[window_index + 1..].iter().map(|&end| start + end as usize));
             }
             // A window from the piece start is itself the exact encoding of everything up to its end.
             None if start == 0 => {
                 tokens.clone_from(&merged.tokens);
-                ends.clear();
-                ends.extend(merged.ends.iter().map(|&end| end as usize));
             }
             None if window_bytes < MAX_WINDOW_BYTES => {
                 window_bytes *= 2;
@@ -168,12 +250,10 @@ pub(crate) fn merge_in_windows<V: Vocabulary>(
         // Hard stretches are local: go back to cheap windows once a stitch succeeds.
         window_bytes = FIRST_WINDOW_BYTES;
         if tokens.len() >= COMMIT_BATCH_TOKENS {
-            let final_tokens = ends.partition_point(|&end| end + REACH_BACK_BYTES <= done);
+            let (final_tokens, _) = overlap::<V>(tokens, done, REACH_BACK_BYTES);
             if final_tokens > 0 {
-                committed_end = ends[final_tokens - 1];
                 commit(&tokens[..final_tokens]);
                 tokens.drain(..final_tokens);
-                ends.drain(..final_tokens);
             }
         }
     }
@@ -190,58 +270,45 @@ struct MergedWindow {
     /// Where in the piece the merged bytes came from; empty until the slot is filled.
     range: std::ops::Range<usize>,
     tokens: Vec<u32>,
-    /// End offset of each token, relative to the window start.
-    ends: Vec<u32>,
 }
 
 fn window_cache_slot(bytes: &[u8]) -> usize {
-    let mut hash = bytes.len() as u64;
-    let (chunks, remainder) = bytes.as_chunks::<8>();
-    for chunk in chunks {
-        hash = (hash.rotate_left(5) ^ u64::from_le_bytes(*chunk)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    }
-    for &byte in remainder {
-        hash = (hash.rotate_left(5) ^ u64::from(byte)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    }
-    (hash >> 60) as usize % WINDOW_CACHE_SLOTS
+    // Sample both ends for placement only. The hit check still compares every byte.
+    let a = u64::from_le_bytes(bytes[..8].try_into().unwrap());
+    let b = u64::from_le_bytes(bytes[bytes.len() - 8..].try_into().unwrap());
+    ((a ^ b.rotate_left(17) ^ bytes.len() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 60) as usize
 }
 
-/// Exact encoding of `window` into `tokens`, with each token's end offset in `ends`.
-fn merge_window<V: Vocabulary>(window: &[u8], tokens: &mut Vec<u32>, ends: &mut Vec<u32>) {
+fn merge_window<V: Vocabulary>(window: &[u8], tokens: &mut Vec<u32>) {
     tokens.clear();
-    ends.clear();
     if window.len() <= SHORT_PIECE_BYTES {
         encode_short_piece::<V>(window, tokens);
     } else {
         merge_long_piece::<V>(window, |id| tokens.push(id));
     }
-    let mut end = 0;
-    ends.extend(tokens.iter().map(|&id| {
-        end += ordinary_token_bytes::<V>(id).len() as u32;
-        end
-    }));
 }
 
-/// Indices of a token present in both encodings with the same end offset (same id and end means same span).
-fn find_shared_token(
-    done_tokens: &[u32],
-    done_ends: &[usize],
-    window_start: usize,
-    window_tokens: &[u32],
-    window_ends: &[u32],
-) -> Option<(usize, usize)> {
-    let mut i = done_ends.partition_point(|&end| end <= window_start);
-    let mut j = 0;
-    while i < done_ends.len() && j < window_ends.len() {
-        let done_end = done_ends[i];
-        let window_end = window_start + window_ends[j] as usize;
-        if done_end == window_end && done_tokens[i] == window_tokens[j] {
-            return Some((i, j));
-        }
-        if done_end <= window_end {
+// Walk backwards only to the token covering the requested overlap boundary.
+fn overlap<V: Vocabulary>(tokens: &[u32], done: usize, bytes: usize) -> (usize, usize) {
+    let target = done.saturating_sub(bytes);
+    let (mut i, mut start) = (tokens.len(), done);
+    while start > target && i > 0 {
+        i -= 1;
+        start -= ordinary_token_bytes::<V>(tokens[i]).len();
+    }
+    (i, start)
+}
+
+// Both slices begin at the same byte. Equal token and start imply equal end.
+fn find_shared_token<V: Vocabulary>(done: &[u32], window: &[u32]) -> Option<(usize, usize)> {
+    let (mut i, mut j, mut a, mut b) = (0, 0, 0, 0);
+    while i < done.len() && j < window.len() {
+        if a == b && done[i] == window[j] { return Some((i, j)); }
+        if a <= b {
+            a += ordinary_token_bytes::<V>(done[i]).len();
             i += 1;
-        }
-        if window_end <= done_end {
+        } else {
+            b += ordinary_token_bytes::<V>(window[j]).len();
             j += 1;
         }
     }
@@ -418,138 +485,193 @@ fn merge_linked<V: Vocabulary>(piece: &[u8], tokens: &mut [u32; SHORT_PIECE_BYTE
     count
 }
 
-/// Index of a part in `merge_long_piece`: u32 halves link memory, usize handles pieces of 4 GiB and more.
-trait PartIndex: Copy + PartialEq {
-    const NONE: Self;
-    fn from_index(index: usize) -> Self;
-    fn index(self) -> usize;
+// One slot per byte. Active edges pack rank:18, block offset:4, previous length:8,
+// high ID:2. Token length gives the forward link; previous length gives the reverse.
+// Removed slots and padding never win against a live merge. The 16-way reduction
+// compares offset before metadata, preserving leftmost ties within each block.
+const BLOCK: usize = 16;
+const END_RANK: u32 = NO_MERGE >> 14;
+const POSITION_MASK: u64 = (1 << 46) - 1;
+
+#[inline]
+fn edge(rank: u32, pos: usize, previous: usize, id: u32) -> u32 {
+    (rank << 14) | ((pos as u32 & 15) << 10) | ((previous as u32) << 2) | (id >> 16)
 }
 
-impl PartIndex for u32 {
-    const NONE: Self = u32::MAX;
-    fn from_index(index: usize) -> Self {
-        index as u32
-    }
-    fn index(self) -> usize {
-        self as usize
-    }
+#[inline]
+fn part_id(keys: &[u32], low: &[u16], pos: usize) -> u32 {
+    ((keys[pos] & 3) << 16) | u32::from(low[pos])
 }
 
-impl PartIndex for usize {
-    const NONE: Self = usize::MAX;
-    fn from_index(index: usize) -> Self {
-        index
-    }
-    fn index(self) -> usize {
-        self
-    }
+// Cache rank above the absolute position where possible. For exceptionally large
+// slices retain full positions and compare ranks indirectly. The tree need not be
+// balanced, so ties between blocks must compare positions, not child order.
+#[inline]
+fn block_best(keys: &[u32], block: usize) -> u64 {
+    let base = block * BLOCK;
+    let lanes = keys[base..].first_chunk::<BLOCK>().unwrap();
+    let best = *lanes.iter().min().unwrap();
+    let pos = (base + ((best >> 10) & 15) as usize) as u64;
+    if keys.len() as u64 > POSITION_MASK { pos } else { (u64::from(best >> 14) << 46) | pos }
 }
 
-/// Merge for long pieces, O(n log n), in memory allocated once: five u32 arrays as long as the piece (u32 indices),
-/// or two u32 and three usize arrays for pieces of 4 GiB and more. Emits tokens in order.
-fn merge_long_piece<V: Vocabulary>(piece: &[u8], emit: impl FnMut(u32)) {
-    if piece.len() < u32::MAX as usize {
-        merge_parts::<V, u32>(piece, emit);
+#[inline]
+fn winner(keys: &[u32], a: u64, b: u64) -> u64 {
+    if keys.len() as u64 <= POSITION_MASK {
+        a.min(b)
+    } else if (keys[a as usize] >> 14, a) <= (keys[b as usize] >> 14, b) {
+        a
     } else {
-        merge_parts::<V, usize>(piece, emit);
+        b
     }
 }
 
-fn merge_parts<V: Vocabulary, I: PartIndex>(piece: &[u8], mut emit: impl FnMut(u32)) {
-    let len = piece.len();
-    if len == 0 {
-        return;
+fn refresh(keys: &[u32], tree: &mut [u64], block: usize) {
+    let mut node = tree.len() / 2 + block;
+    let mut best = block_best(keys, block);
+    // Indirect nodes can keep the same index but change rank.
+    while node != 0 {
+        if keys.len() as u64 <= POSITION_MASK && tree[node] == best { break; }
+        tree[node] = best;
+        if node == 1 { break; }
+        best = winner(keys, best, tree[node ^ 1]);
+        node /= 2;
     }
-    // Parts are identified by their first byte index. `next`/`prev` link live parts; `rank[i]` is the rank of
-    // merging part i with its successor, NO_MERGE for the last part and for bytes that start no part.
-    let mut tokens = vec![0u32; len];
-    let mut next = vec![I::NONE; len];
-    let mut prev = vec![I::NONE; len];
-    let mut rank = vec![NO_MERGE; len];
-    let mut previous: Option<StartingPart> = None;
-    for part in starting_parts::<V>(piece) {
-        tokens[part.start] = part.token;
-        if let Some(left) = previous {
-            next[left.start] = I::from_index(part.start);
-            prev[part.start] = I::from_index(left.start);
-            rank[left.start] = starting_merge_rank::<V>(piece, left, part);
-        }
-        previous = Some(part);
+}
+
+fn merge_long_piece<V: Vocabulary>(piece: &[u8], mut emit: impl FnMut(u32)) {
+    const { assert!(V::ORDINARY_ID_END <= END_RANK as usize); }
+    if piece.is_empty() { return; }
+    let blocks = piece.len().div_ceil(BLOCK);
+    let mut low = vec![0u16; piece.len()];
+    let mut keys = vec![NO_MERGE; blocks * BLOCK];
+    let mut tree = vec![0u64; 2 * blocks];
+    let mut parts = starting_parts::<V>(piece).peekable();
+    let mut previous = 0;
+    while let Some(part) = parts.next() {
+        let rank = parts.peek().map_or(NO_MERGE, |&next| starting_merge_rank::<V>(piece, part, next));
+        low[part.start] = part.token as u16;
+        keys[part.start] = edge(rank, part.start, previous, part.token);
+        previous = part.len;
     }
-    let mut lowest = LowestRankTree::<I>::new(&rank);
+    for block in 0..blocks { tree[blocks + block] = block_best(&keys, block); }
+    for node in (1..blocks).rev() { tree[node] = winner(&keys, tree[2 * node], tree[2 * node + 1]); }
     loop {
-        let start = lowest.lowest_part();
-        let merge = rank[start];
-        if merge == NO_MERGE {
-            break;
+        let pos = if keys.len() as u64 <= POSITION_MASK { tree[1] & POSITION_MASK } else { tree[1] } as usize;
+        let id = keys[pos] >> 14;
+        if id == END_RANK { break; }
+        let right = pos + ordinary_token_bytes::<V>(part_id(&keys, &low, pos)).len();
+        let len = ordinary_token_bytes::<V>(id).len();
+        let after = pos + len;
+        let prev_len = ((keys[pos] >> 2) & 255) as usize;
+        let before = pos - prev_len;
+        keys[right] = NO_MERGE;
+        let rank = if after < piece.len() {
+            // Changing the reverse link alone cannot change a block winner.
+            keys[after] = (keys[after] & !(255 << 2)) | ((len as u32) << 2);
+            merge_rank::<V>(id, part_id(&keys, &low, after))
+        } else { NO_MERGE };
+        low[pos] = id as u16;
+        keys[pos] = edge(rank, pos, prev_len, id);
+        if pos != 0 {
+            let rank = merge_rank::<V>(part_id(&keys, &low, before), id);
+            keys[before] = (keys[before] & 0x3fff) | (rank << 14);
         }
-        let right = next[start].index();
-        tokens[start] = merge;
-        let after = next[right];
-        next[start] = after;
-        if after != I::NONE {
-            prev[after.index()] = I::from_index(start);
-        }
-        rank[right] = NO_MERGE;
-        lowest.update(&rank, right);
-        rank[start] = if after != I::NONE { merge_rank::<V>(merge, tokens[after.index()]) } else { NO_MERGE };
-        lowest.update(&rank, start);
-        let before = prev[start];
-        if before != I::NONE {
-            let before = before.index();
-            rank[before] = merge_rank::<V>(tokens[before], merge);
-            lowest.update(&rank, before);
-        }
+        if before / BLOCK != pos / BLOCK { refresh(&keys, &mut tree, before / BLOCK); }
+        if right / BLOCK != pos / BLOCK { refresh(&keys, &mut tree, right / BLOCK); }
+        refresh(&keys, &mut tree, pos / BLOCK);
     }
-    let mut part = 0;
-    loop {
-        emit(tokens[part]);
-        let following = next[part];
-        if following == I::NONE {
-            return;
-        }
-        part = following.index();
+    let mut pos = 0;
+    while pos < piece.len() {
+        let id = part_id(&keys, &low, pos);
+        emit(id);
+        pos += ordinary_token_bytes::<V>(id).len();
     }
 }
 
-/// Tournament tree over the parts of `merge_parts`, giving the part with the lowest merge rank, leftmost among
-/// equal ranks. Leaf i (node len + i) is part i and is not stored; each of nodes 1..len holds the winner of its two
-/// children. Every node above 1 has one parent, so node 1 holds the overall winner. Its fixed size, unlike a heap
-/// of stale entries, keeps the merge's memory exact.
-struct LowestRankTree<I> {
-    nodes: Vec<I>,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tables::O200kBaseVocabulary as O;
 
-impl<I: PartIndex> LowestRankTree<I> {
-    fn new(rank: &[u32]) -> Self {
-        let mut tree = Self { nodes: vec![I::NONE; rank.len()] };
-        for node in (1..rank.len()).rev() {
-            tree.nodes[node] = I::from_index(tree.winner_below(rank, node));
+    // Deliberately simple oracle: start at bytes, scan every adjacent pair, merge
+    // only the first minimum. No premerging, tournament, cache, or windows.
+    fn reference<V: Vocabulary>(bytes: &[u8]) -> Vec<u32> {
+        let mut ids: Vec<_> = bytes.iter().map(|&b| V::byte_tokens()[b as usize]).collect();
+        while let Some((i, rank)) = ids.windows(2).enumerate()
+            .map(|(i, p)| (i, merge_rank::<V>(p[0], p[1])))
+            .min_by_key(|&(_, rank)| rank)
+        {
+            if rank == NO_MERGE { break; }
+            ids[i] = rank;
+            ids.remove(i + 1);
         }
-        tree
+        ids
     }
 
-    /// The part with the lowest rank; its rank is NO_MERGE when no merge is left.
-    fn lowest_part(&self) -> usize {
-        if self.nodes.len() > 1 { self.nodes[1].index() } else { 0 }
-    }
-
-    /// Replays the matches above `part` after its rank changed.
-    fn update(&mut self, rank: &[u32], part: usize) {
-        let mut node = (rank.len() + part) / 2;
-        while node > 0 {
-            self.nodes[node] = I::from_index(self.winner_below(rank, node));
-            node /= 2;
+    fn compare<V: Vocabulary>() {
+        let mut seed = 137u32;
+        for len in [1, 2, 15, 16, 17, 31, 32, 33, 63, 64, 127, 128, 129, 511, 517] {
+            for alphabet in [&b"ab"[..], b"  ", b"cdababcd", b"\x00\xff\xe4\xb8\x80"] {
+                let bytes: Vec<_> = (0..len).map(|_| {
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    alphabet[(seed >> 8) as usize % alphabet.len()]
+                }).collect();
+                let mut got = Vec::new();
+                merge_long_piece::<V>(&bytes, |id| got.push(id));
+                assert_eq!(got, reference::<V>(&bytes));
+            }
         }
     }
 
-    fn winner_below(&self, rank: &[u32], node: usize) -> usize {
-        let left = self.part_at(rank.len(), 2 * node);
-        let right = self.part_at(rank.len(), 2 * node + 1);
-        if (rank[left], left) <= (rank[right], right) { left } else { right }
+    #[test]
+    fn compact_tree_preserves_leftmost_ties_and_padding() {
+        compare::<O>();
+        #[cfg(feature = "cl100k_base")]
+        compare::<crate::tables::Cl100kBaseVocabulary>();
+        #[cfg(feature = "r50k_base")]
+        compare::<crate::tables::R50kBaseVocabulary>();
+        #[cfg(feature = "p50k_base")]
+        compare::<crate::tables::P50kBaseVocabulary>();
     }
 
-    fn part_at(&self, len: usize, node: usize) -> usize {
-        if node >= len { node - len } else { self.nodes[node].index() }
+    #[test]
+    fn periodic_seam_and_false_prefix_preserve_append() {
+        for pattern in [" ", "abc", "世界", "Ab3!z", "abcdefghijklmnopq"] {
+            let mut bytes = pattern.repeat(9000 / pattern.len()).into_bytes();
+            bytes.truncate(bytes.len() - 1);
+            let mut expected = vec![42];
+            merge_long_piece::<O>(&bytes, |id| expected.push(id));
+            let mut actual = vec![42];
+            let mut buffers = WindowBuffers::default();
+            encode_long_piece::<O>(&bytes, &mut actual, &mut buffers);
+            assert_eq!(actual, expected);
+            assert_eq!(count_long_piece::<O>(&bytes, &mut buffers), expected.len() - 1);
+            *bytes.last_mut().unwrap() = 255;
+            assert_eq!(periodic::<O>(&bytes, &mut buffers, Some(&mut actual)), None);
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[test]
+    fn same_cache_slot_requires_equal_interiors() {
+        let (a, b) = ("abcdmiddleefgh", "abcdmuddleefgh");
+        assert_eq!(piece_slot(a.as_bytes()), piece_slot(b.as_bytes()));
+        let text = format!("{a}!{b}!").repeat(1000);
+        let mut expected = vec![99];
+        for p in crate::pieces(&text) { expected.extend(crate::encode_ordinary(p)); }
+        let mut out = vec![99];
+        crate::encode_ordinary_into(&text, &mut out);
+        assert_eq!(out, expected);
+        assert_eq!(crate::count_ordinary(&text), out.len() - 1);
+        let first = [b'a'; 128];
+        let mut second = first;
+        second[64] = b'b';
+        assert_eq!(window_cache_slot(&first), window_cache_slot(&second));
+        let mut data = first.to_vec();
+        data.extend_from_slice(&second[16..]);
+        let mut ids = Vec::new();
+        encode_long_piece::<O>(&data, &mut ids, &mut WindowBuffers::default());
+        assert_eq!(ids, reference::<O>(&data));
     }
 }

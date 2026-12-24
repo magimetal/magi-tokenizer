@@ -9,6 +9,7 @@ mod bpe;
 #[cfg(feature = "harness")]
 #[doc(hidden)]
 pub mod harness;
+mod parallel;
 mod scanner;
 mod table_hash;
 mod tables;
@@ -50,10 +51,31 @@ macro_rules! encoding_api {
         }
 
         /// Number of tokens `encode_ordinary(text)` returns, without building the token list. Working memory per
-        /// piece is bounded, except when a long piece falls back to the whole-piece merge (20 bytes per piece byte,
-        /// or 32 for pieces of 4 GiB and more on 64-bit targets).
+        /// piece is bounded, except when a long piece falls back to the whole-piece merge
+        /// (about seven scratch bytes per input byte, plus block padding).
         pub fn count_ordinary(text: &str) -> usize {
             crate::count_scanned::<$scanner, $vocabulary>(text)
+        }
+
+        /// Encode independent documents in input order. Uses scoped threads for large batches.
+        pub fn encode_ordinary_batch(texts: &[&str]) -> Vec<Vec<u32>> {
+            crate::parallel::batch(texts, encode_ordinary)
+        }
+
+        /// Count independent documents in input order without constructing token lists.
+        pub fn count_ordinary_batch(texts: &[&str]) -> Vec<usize> {
+            crate::parallel::batch(texts, count_ordinary)
+        }
+
+        /// Encode one document using scoped threads where safe scanner boundaries exist.
+        /// Small inputs and unsplittable pieces use the serial path.
+        pub fn encode_ordinary_parallel(text: &str) -> Vec<u32> {
+            crate::parallel::encode(text, encode_ordinary)
+        }
+
+        /// Count one document at safe scanner boundaries, without constructing token lists.
+        pub fn count_ordinary_parallel(text: &str) -> usize {
+            crate::parallel::count(text, count_ordinary)
         }
 
         /// Encodes `text`, recognizing every special token (tiktoken `encode_with_special_tokens`).
@@ -256,16 +278,12 @@ fn token_capacity_for(text: &str) -> usize {
 
 #[inline]
 fn encode_scanned_into<S: Scanner, V: Vocabulary>(text: &str, tokens: &mut Vec<u32>) {
-    let mut buffers = bpe::WindowBuffers::default();
-    for piece in ScannedPieces::<S>::new(text) {
-        bpe::encode_piece::<V>(piece, tokens, &mut buffers);
-    }
+    bpe::segment::<V, true, S>(ScannedPieces::<S>::new(text), text.len(), tokens);
 }
 
 #[inline]
 fn count_scanned<S: Scanner, V: Vocabulary>(text: &str) -> usize {
-    let mut buffers = bpe::WindowBuffers::default();
-    ScannedPieces::<S>::new(text).map(|piece| bpe::count_piece::<V>(piece, &mut buffers)).sum()
+    bpe::segment::<V, false, S>(ScannedPieces::<S>::new(text), text.len(), &mut Vec::new())
 }
 
 /// Special-token text that `encode` or `count` found but was not allowed, like Python tiktoken's `ValueError`.

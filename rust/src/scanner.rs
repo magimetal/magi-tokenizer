@@ -39,6 +39,7 @@ use std::marker::PhantomData;
 
 /// A pretokenizer: where the piece starting at `pos` ends (`pos < text.len()`).
 pub(crate) trait Scanner {
+    const TRIPLES: bool = true;
     fn piece_end(text: &[u8], pos: usize) -> usize;
 }
 
@@ -68,6 +69,7 @@ pub(crate) struct R50kScanner;
 
 #[cfg(any(feature = "r50k_base", feature = "p50k_base"))]
 impl Scanner for R50kScanner {
+    const TRIPLES: bool = false;
     #[inline(always)]
     fn piece_end(text: &[u8], pos: usize) -> usize {
         r50k_piece_end(text, pos)
@@ -105,6 +107,11 @@ fn atom_at(text: &[u8], pos: usize) -> (u8, u32, usize) {
     if lead < 0x80 {
         return (ASCII_CLASSES[lead as usize], lead as u32, 1);
     }
+    multibyte(text, pos, lead)
+}
+
+#[inline]
+fn multibyte(text: &[u8], pos: usize, lead: u8) -> (u8, u32, usize) {
     let continuation = |offset: usize| (text[pos + offset] & 0x3F) as u32;
     let (scalar, len) = if lead < 0xE0 {
         (((lead & 0x1F) as u32) << 6 | continuation(1), 2)
@@ -123,13 +130,54 @@ fn class_at(text: &[u8], pos: usize) -> (u8, usize) {
     if lead < 0x80 {
         return (ASCII_CLASSES[lead as usize], 1);
     }
-    let (class, _, len) = atom_at(text, pos);
+    let (class, _, len) = multibyte(text, pos, lead);
     (class, len)
+}
+
+// Fixed-width reductions let LLVM use vector comparisons without requiring target intrinsics.
+#[inline(always)]
+fn ascii_block<const LO: u8, const HI: u8>(block: &[u8; 16]) -> bool {
+    block.iter().fold(true, |ok, &c| ok & (c.wrapping_sub(LO) <= HI - LO))
+}
+
+// Count a short ASCII letter prefix in one word. Clear high bits before adding so
+// lanes cannot carry; the original high bits stop the run at any non-ASCII byte.
+#[inline(always)]
+fn ascii_letters<const CASELESS: bool>(text: &[u8], pos: usize) -> usize {
+    let Some(&word) = text[pos..].first_chunk::<8>() else { return pos; };
+    const HIGH: u64 = 0x8080_8080_8080_8080;
+    let original = u64::from_le_bytes(word);
+    let lower = (original & !HIGH) | if CASELESS { 0x2020_2020_2020_2020 } else { 0 };
+    let below = !(lower + 0x1f1f_1f1f_1f1f_1f1f);
+    let above = lower + 0x0505_0505_0505_0505;
+    let stop = (original | below | above) & HIGH;
+    if stop == 0 { skip_lower(text, pos + 8) } else { pos + (stop.trailing_zeros() / 8) as usize }
+}
+
+#[inline(never)]
+fn skip_lower(text: &[u8], mut pos: usize) -> usize {
+    while let Some(block) = text[pos..].first_chunk::<16>() {
+        if !ascii_block::<b'a', b'z'>(block) { break; }
+        pos += 16;
+    }
+    pos
+}
+
+// On a UTF-8 boundary these prefixes cover U+4E00..=U+9FFF exactly.
+// These letters are both upper and lower for the o200k alternatives.
+#[inline(never)]
+fn skip_ideographs(text: &[u8], mut pos: usize) -> usize {
+    while let Some(&prefix) = text[pos..].first_chunk::<2>() {
+        if !(0xe4b8..=0xe9bf).contains(&u16::from_be_bytes(prefix)) { break; }
+        pos += 3;
+    }
+    pos
 }
 
 /// End of the maximal run of atoms whose class has any bit of `flags`, starting at `from`.
 #[inline(always)]
 fn flag_run_end(text: &[u8], mut end: usize, flags: u8) -> usize {
+    if flags == LOWER { end = ascii_letters::<false>(text, end); }
     while end < text.len() {
         let (class, len) = class_at(text, end);
         if class & flags == 0 {
@@ -143,12 +191,14 @@ fn flag_run_end(text: &[u8], mut end: usize, flags: u8) -> usize {
 /// End of the maximal run of atoms with base class `base`, starting at `from`.
 #[inline(always)]
 fn base_run_end(text: &[u8], mut end: usize, base: u8) -> usize {
+    if base == LETTER { end = ascii_letters::<true>(text, end); }
     while end < text.len() {
         let (class, len) = class_at(text, end);
         if class & BASE_MASK != base {
             break;
         }
         end += len;
+        if base == LETTER && len == 3 { end = skip_ideographs(text, end); }
     }
     end
 }
@@ -183,6 +233,13 @@ fn letter_alternatives_end(text: &[u8], start: usize, mut class: u8, mut len: us
             last_lower_end = upper_end + len;
         }
         upper_end += len;
+        if upper_end == start + 12 {
+            let next = skip_ideographs(text, upper_end);
+            if next != upper_end {
+                upper_end = next;
+                last_lower_end = next;
+            }
+        }
         class = 0;
         if upper_end < text.len() {
             (class, len) = class_at(text, upper_end);
@@ -466,6 +523,24 @@ impl<'a, S: Scanner> ScannedPieces<'a, S> {
     pub(crate) fn new(text: &'a str) -> Self {
         Self { text: text.as_bytes(), pos: 0, scanner: PhantomData }
     }
+
+    // Consume only complete ASCII triples. Leave mixed numeric scalars and partial tails
+    // to the ordinary scanner. A missing vocabulary entry does not advance the cursor.
+    #[inline(never)]
+    pub(crate) fn digit_groups<V: crate::Vocabulary, const EMIT: bool>(&mut self, out: &mut Vec<u32>) -> usize {
+        let start = self.pos;
+        while let Some(block) = self.text[self.pos..].first_chunk::<16>() {
+            if !ascii_block::<b'0', b'9'>(block) { break; }
+            for triple in block.as_chunks::<3>().0 {
+                let Some(id) = crate::tables::token_id_for_bytes::<V>(triple) else {
+                    return (self.pos - start) / 3;
+                };
+                if EMIT { out.push(id); }
+                self.pos += 3;
+            }
+        }
+        (self.pos - start) / 3
+    }
 }
 
 impl<'a, S: Scanner> Iterator for ScannedPieces<'a, S> {
@@ -479,5 +554,25 @@ impl<'a, S: Scanner> Iterator for ScannedPieces<'a, S> {
         let start = self.pos;
         self.pos = S::piece_end(self.text, start);
         Some(&self.text[start..self.pos])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ascii_skip_stops_at_first_ineligible_byte() {
+        for len in 0..=48 {
+            for byte in 0..=255u8 {
+                let mut bytes = [b'a'; 64];
+                bytes[len] = byte;
+                let lower = ascii_letters::<false>(&bytes, 0);
+                let either = ascii_letters::<true>(&bytes, 0);
+                assert!(bytes[..lower].iter().all(u8::is_ascii_lowercase));
+                assert!(bytes[..either].iter().all(u8::is_ascii_alphabetic));
+                if len < 8 && !byte.is_ascii_alphabetic() { assert_eq!(either, len); }
+            }
+        }
     }
 }

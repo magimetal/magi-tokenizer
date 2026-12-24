@@ -10,6 +10,11 @@ Notable changes to magi-tokenizer. Versions are published on [crates.io](https:/
 
 Compatible with 0.1.0. Rust 1.88, vocabulary data and Unicode 16 remain unchanged.
 
+Release commit [7dd70ef](https://github.com/magimetal/magi-tokenizer/commit/7dd70ef398b0be50f8dbd526b7c4b07ee8020a56)
+passed all 84 checks in the full, unfiltered `bench` run with `MAGI_TOKENIZER_ASSETS` set.
+The run included `fixture_200k` and `session_snapshots` for all six encodings.
+Both CI workflows passed.
+
 ### Added
 
 - All encoding modules now expose `encode_ordinary_batch` and `count_ordinary_batch`

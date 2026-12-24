@@ -8,7 +8,7 @@ The token IDs match [tiktoken](https://github.com/openai/tiktoken) for ordinary 
 special tokens, and encoding with a special-token allow-list. Vocabulary tables are built into the binary,
 so there's nothing to load before the first call.
 
-Current version: 0.1.0. See the [compatibility policy](#compatibility) for release guarantees.
+Current version: 0.1.1. See the [compatibility policy](#compatibility) for release guarantees.
 The shared benchmark checks token IDs and decoding against tiktoken-rs. Check
 [Known limitations](#known-limitations) and [GitHub issues](https://github.com/magimetal/magi-tokenizer/issues) before adoption.
 

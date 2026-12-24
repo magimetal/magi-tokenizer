@@ -6,6 +6,10 @@ Notable changes to magi-tokenizer. Versions are published on [crates.io](https:/
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-24
+
+Compatible with 0.1.0. Rust 1.88, vocabulary data and Unicode 16 remain unchanged.
+
 ### Added
 
 - All encoding modules now expose `encode_ordinary_batch` and `count_ordinary_batch`
@@ -32,11 +36,8 @@ Notable changes to magi-tokenizer. Versions are published on [crates.io](https:/
   allocations, now 92.
 - Encoding reserves one token per 3 bytes instead of 4, so source-like text (0.28 tokens per byte) no longer
   regrows the token list.
-- Token IDs and counts are unchanged: the full `bench` with `MAGI_TOKENIZER_ASSETS` set passed on top of `096b54a`
-  (Rust 1.98.1, Apple M5 Pro). `fixture_200k` and `session_snapshots` stayed within run-to-run variation.
-- README gains an "Allow-lists and long pieces" measurement section. `count_ordinary`, the README memory limits and
-  the fallback description document the 32 bytes-per-byte fallback for pieces of 4 GiB and more on 64-bit targets;
-  `encode` and `count` document their errors.
+- README documents allow-list and long-piece measurements, memory limits and
+  fallback behavior. API docs now describe errors for `encode` and `count`.
 - `.gitignore` excludes `/.bench-assets/`, a local home for the private benchmark inputs.
 
 ## [0.1.0] - 2026-10-24
@@ -186,7 +187,8 @@ First release. Published from commit `23c0680` with the version set to 0.0.1 loc
 - Licensing: license expression `Apache-2.0 AND MIT AND Unicode-3.0`, full Unicode License v3 in `NOTICE`
   ([#5](https://github.com/magimetal/magi-tokenizer/issues/5)).
 
-[Unreleased]: https://github.com/magimetal/magi-tokenizer/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/magimetal/magi-tokenizer/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/magimetal/magi-tokenizer/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/magimetal/magi-tokenizer/compare/v0.0.2...v0.1.0
 [0.0.2]: https://github.com/magimetal/magi-tokenizer/compare/23c0680...v0.0.2
 [0.0.1]: https://github.com/magimetal/magi-tokenizer/tree/23c0680

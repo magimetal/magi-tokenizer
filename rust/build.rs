@@ -284,10 +284,11 @@ fn build_pair_table(tokens: &[Vec<u8>], id_by_bytes: &HashMap<&[u8], u32>, table
             let key = pair_key(left, right);
             let mut slot = pair_slot_for(key, table_bits);
             while table[slot] != PAIR_EMPTY_SLOT {
+                table[slot] &= !PAIR_STOP;
                 assert_ne!(table[slot] >> PAIR_ID_BITS, key, "pair ({left}, {right}) merges twice");
                 slot = (slot + 1) & mask;
             }
-            table[slot] = key << PAIR_ID_BITS | id as u64;
+            table[slot] = PAIR_STOP | (key << PAIR_ID_BITS) | id as u64;
             count += 1;
         }
     }

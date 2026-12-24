@@ -257,12 +257,24 @@ fn letter_alternatives_end(text: &[u8], start: usize, mut class: u8, mut len: us
     (0, 0)
 }
 
-/// `\s*[\r\n]+|\s+(?!\S)|\s+` at `pos`.
+// A homogeneous space block cannot change the last newline. Keep its final
+// byte available for the whitespace lookahead when a non-space follows.
+#[inline(never)]
+fn skip_spaces(text: &[u8], mut end: usize) -> usize {
+    while text[end..].starts_with(&[b' '; 32]) { end += 32; }
+    end
+}
+
+// Return run end, start of its last scalar, and end of its last CR or LF (if any).
 #[inline(always)]
-fn whitespace_end(text: &[u8], pos: usize) -> usize {
+fn whitespace_run(text: &[u8], pos: usize) -> (usize, usize, usize) {
     let mut end = pos;
     let mut last_newline_end = 0;
     let mut last_start = pos;
+    if text[pos..].starts_with(&[b' '; 8]) {
+        end = skip_spaces(text, pos + 8);
+        last_start = end - 1;
+    }
     while end < text.len() {
         let (class, len) = class_at(text, end);
         match class & BASE_MASK {
@@ -273,6 +285,13 @@ fn whitespace_end(text: &[u8], pos: usize) -> usize {
         last_start = end;
         end += len;
     }
+    (end, last_start, last_newline_end)
+}
+
+/// `\s*[\r\n]+|\s+(?!\S)|\s+` at `pos`.
+#[inline(never)]
+fn whitespace_end(text: &[u8], pos: usize) -> usize {
+    let (end, last_start, last_newline_end) = whitespace_run(text, pos);
     if last_newline_end != 0 {
         last_newline_end
     } else if end == text.len() || last_start == pos {
@@ -401,19 +420,7 @@ fn cl100k_piece_end(text: &[u8], pos: usize) -> usize {
 #[cfg(feature = "cl100k_base")]
 #[inline(always)]
 fn cl100k_whitespace_end(text: &[u8], pos: usize) -> usize {
-    let mut end = pos;
-    let mut last_newline_end = 0;
-    let mut last_start = pos;
-    while end < text.len() {
-        let (class, len) = class_at(text, end);
-        match class & BASE_MASK {
-            SPACE => {}
-            NEWLINE => last_newline_end = end + len,
-            _ => break,
-        }
-        last_start = end;
-        end += len;
-    }
+    let (end, last_start, last_newline_end) = whitespace_run(text, pos);
     if end == text.len() {
         end
     } else if last_newline_end != 0 {
@@ -467,16 +474,7 @@ fn case_sensitive_contraction_end(text: &[u8], pos: usize) -> usize {
 #[cfg(any(feature = "r50k_base", feature = "p50k_base"))]
 #[inline(always)]
 fn r50k_whitespace_end(text: &[u8], pos: usize) -> usize {
-    let mut end = pos;
-    let mut last_start = pos;
-    while end < text.len() {
-        let (class, len) = class_at(text, end);
-        if !matches!(class & BASE_MASK, SPACE | NEWLINE) {
-            break;
-        }
-        last_start = end;
-        end += len;
-    }
+    let (end, last_start, _) = whitespace_run(text, pos);
     if end == text.len() || last_start == pos { end } else { last_start }
 }
 
@@ -560,6 +558,34 @@ impl<'a, S: Scanner> Iterator for ScannedPieces<'a, S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn space_blocks_preserve_newlines_and_lookahead() {
+        let pos = "😃".len();
+        for n in [0, 1, 7, 8, 9, 39, 40, 41, 71, 72, 73, 128] {
+            for prefix in ["", "\t", "\r\n", "\u{2003}", "      \u{2003}"] {
+                for suffix in ["", "\r\n  ", "\t", "\u{3000}"] {
+                    let run = format!("{prefix}{}{suffix}", " ".repeat(n));
+                    if run.is_empty() { continue; }
+                    let end = pos + run.len();
+                    let last = pos + run.char_indices().next_back().unwrap().0;
+                    let newline = run.rfind(['\r', '\n']).map(|i| pos + i + 1);
+                    for tail in ["", "abc"] {
+                        let text = format!("😃{run}{tail}");
+                        let bytes = text.as_bytes();
+                        let plain = if tail.is_empty() || last == pos { end } else { last };
+                        let with_newline = newline.unwrap_or(plain);
+                        assert_eq!(whitespace_end(bytes, pos), with_newline, "{text:?}");
+                        #[cfg(feature = "cl100k_base")]
+                        assert_eq!(cl100k_whitespace_end(bytes, pos),
+                            if tail.is_empty() { end } else { with_newline }, "{text:?}");
+                        #[cfg(any(feature = "r50k_base", feature = "p50k_base"))]
+                        assert_eq!(r50k_whitespace_end(bytes, pos), plain, "{text:?}");
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn ascii_skip_stops_at_first_ineligible_byte() {

@@ -3,7 +3,7 @@
 // copy with its table addresses and sizes as constants.
 
 use crate::table_hash::{
-    INLINE_TOKEN_BYTES, MAX_TOKEN_BYTES, PAIR_EMPTY_SLOT, PAIR_ID_BITS, VOCAB_SLOT_ID_MASK, VOCAB_SLOT_ID_SHIFT,
+    INLINE_TOKEN_BYTES, MAX_TOKEN_BYTES, PAIR_ID_BITS, PAIR_STOP, VOCAB_SLOT_ID_MASK, VOCAB_SLOT_ID_SHIFT,
     VOCAB_SLOT_LEN_SHIFT, is_continuation_byte, pair_key, pair_slot_for, starts_multibyte_sequence, vocab_slot_for,
 };
 
@@ -175,10 +175,11 @@ pub(crate) fn merge_rank<V: Vocabulary>(left: u32, right: u32) -> u32 {
     let mut slot = pair_slot_for(key, V::PAIR_TABLE_BITS);
     loop {
         let entry = table[slot];
-        if entry >> PAIR_ID_BITS == key {
+        // Compare before stopping: the displaced key can itself be terminal.
+        if (entry & !PAIR_STOP) >> PAIR_ID_BITS == key {
             return (entry & PAIR_RANK_MASK) as u32;
         }
-        if entry == PAIR_EMPTY_SLOT {
+        if entry & PAIR_STOP != 0 {
             return NO_MERGE;
         }
         slot = (slot + 1) & slot_mask;
@@ -221,4 +222,47 @@ pub(crate) fn premerged_char<V: Vocabulary>(piece: &[u8], at: usize) -> Option<(
         V::continuation_lead_ranks()[((code_point & 0x3F) << 6) | (lead & 0x3F) as usize] < id
     });
     (id != 0 && !joins_next_first).then_some((id, len))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::table_hash::PAIR_EMPTY_SLOT;
+
+    fn check_pairs<V: Vocabulary>(expected: usize) {
+        let mut count = 0;
+        let mut displaced = 0;
+        for (slot, &entry) in V::pair_table().iter().enumerate() {
+            if entry == PAIR_EMPTY_SLOT { continue; }
+            let key = (entry & !PAIR_STOP) >> PAIR_ID_BITS;
+            let left = (key >> PAIR_ID_BITS) as u32;
+            let right = (key & PAIR_RANK_MASK) as u32;
+            assert_eq!(merge_rank::<V>(left, right), (entry & PAIR_RANK_MASK) as u32);
+            if entry & PAIR_STOP != 0 && pair_slot_for(key, V::PAIR_TABLE_BITS) != slot {
+                displaced += 1;
+            }
+            count += 1;
+        }
+        assert_eq!(count, expected);
+        assert!(displaced > 0);
+        // All byte pairs have an independent direct lookup, including absent pairs.
+        for left in 0..=255u8 {
+            for right in 0..=255u8 {
+                let a = V::byte_tokens()[left as usize];
+                let b = V::byte_tokens()[right as usize];
+                assert_eq!(merge_rank::<V>(a, b), byte_merge_rank::<V>(left, right));
+            }
+        }
+    }
+
+    #[test]
+    fn terminal_slots_preserve_every_pair() {
+        check_pairs::<O200kBaseVocabulary>(446189);
+        #[cfg(feature = "cl100k_base")]
+        check_pairs::<Cl100kBaseVocabulary>(233378);
+        #[cfg(feature = "r50k_base")]
+        check_pairs::<R50kBaseVocabulary>(108299);
+        #[cfg(feature = "p50k_base")]
+        check_pairs::<P50kBaseVocabulary>(108599);
+    }
 }

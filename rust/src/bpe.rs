@@ -6,7 +6,7 @@ use crate::tables::{
     NO_MERGE, Vocabulary, byte_merge_rank, merge_rank, ordinary_token_bytes, premerged_char, token_id_for_bytes,
 };
 
-/// Pieces up to this length merge in stack arrays with linear minimum search. Every token is at most this long.
+/// Short pieces fit in stack arrays. Every token is at most this long.
 const SHORT_PIECE_BYTES: usize = 128;
 /// Long pieces are encoded as overlapping windows of FIRST_WINDOW_BYTES; a window doubles while no stitch point is
 /// found, up to MAX_WINDOW_BYTES, after which the whole piece is merged directly. The size sets how windows of
@@ -88,8 +88,45 @@ fn piece_slot(bytes: &[u8]) -> usize {
     ((a ^ b.rotate_left(13) ^ bytes.len() as u32).wrapping_mul(0x9e37_79b9) >> 25) as usize
 }
 
+// Exact lookup missed the whole piece, so three remaining tokens can merge at most once.
+#[inline(always)]
+fn finish_three<const EMIT: bool>(ids: [u32; 3], left: u32, right: u32, out: &mut Vec<u32>) -> usize {
+    if left == NO_MERGE && right == NO_MERGE {
+        if EMIT { out.extend_from_slice(&ids); }
+        return 3;
+    }
+    if EMIT {
+        let pair = if left <= right { [left, ids[2]] } else { [ids[0], right] };
+        out.extend_from_slice(&pair);
+    }
+    2
+}
+
 #[inline(never)]
 fn merge_miss<V: Vocabulary, const EMIT: bool>(piece: &[u8], out: &mut Vec<u32>) -> usize {
+    let single = |x: u8| V::byte_tokens()[x as usize];
+    if let &[a, b, c] = piece {
+        let ids = [single(a), single(b), single(c)];
+        return finish_three::<EMIT>(ids, byte_merge_rank::<V>(a, b), byte_merge_rank::<V>(b, c), out);
+    }
+    // Pick the leftmost minimum, then recompute only ranks touching the merged pair.
+    if let &[a, b, c, d] = piece {
+        let ab = byte_merge_rank::<V>(a, b);
+        let bc = byte_merge_rank::<V>(b, c);
+        let cd = byte_merge_rank::<V>(c, d);
+        if ab.min(bc).min(cd) == NO_MERGE {
+            if EMIT { out.extend_from_slice(&[single(a), single(b), single(c), single(d)]); }
+            return 4;
+        }
+        let (ids, left, right) = if ab <= bc && ab <= cd {
+            ([ab, single(c), single(d)], merge_rank::<V>(ab, single(c)), cd)
+        } else if bc <= cd {
+            ([single(a), bc, single(d)], merge_rank::<V>(single(a), bc), merge_rank::<V>(bc, single(d)))
+        } else {
+            ([single(a), single(b), cd], ab, merge_rank::<V>(single(b), cd))
+        };
+        return finish_three::<EMIT>(ids, left, right, out);
+    }
     let mut tokens = [0; SHORT_PIECE_BYTES];
     let count = merge_short_piece::<V>(piece, &mut tokens);
     if EMIT { out.extend_from_slice(&tokens[..count]); }
@@ -607,6 +644,40 @@ mod tests {
             ids.remove(i + 1);
         }
         ids
+    }
+
+    fn check_short_misses<V: Vocabulary>() {
+        let alphabet = b" abet.!\0\xe4\xb8\x80\xff";
+        let mut out = vec![u32::MAX];
+        for len in [3, 4] {
+            let mut buf = [0; 4];
+            let bytes = &mut buf[..len];
+            for mut n in 0..alphabet.len().pow(len as u32) {
+                for b in &mut *bytes {
+                    *b = alphabet[n % alphabet.len()];
+                    n /= alphabet.len();
+                }
+                if token_id_for_bytes::<V>(bytes).is_some() { continue; }
+                let expected = reference::<V>(bytes);
+                out.truncate(1);
+                assert_eq!(merge_miss::<V, false>(bytes, &mut out), expected.len(), "{bytes:?}");
+                assert_eq!(out, [u32::MAX]);
+                assert_eq!(merge_miss::<V, true>(bytes, &mut out), expected.len(), "{bytes:?}");
+                assert_eq!(out[0], u32::MAX);
+                assert_eq!(out[1..], expected, "{bytes:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn short_misses_match_bytewise_merges() {
+        check_short_misses::<O>();
+        #[cfg(feature = "cl100k_base")]
+        check_short_misses::<crate::tables::Cl100kBaseVocabulary>();
+        #[cfg(feature = "r50k_base")]
+        check_short_misses::<crate::tables::R50kBaseVocabulary>();
+        #[cfg(feature = "p50k_base")]
+        check_short_misses::<crate::tables::P50kBaseVocabulary>();
     }
 
     fn compare<V: Vocabulary>() {

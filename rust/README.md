@@ -394,6 +394,8 @@ its entry count. For comparison, `cl100k_base` uses 2^18 vocabulary slots and 2^
   4 tail bytes, length and ID. Tokens up to 12 bytes are confirmed in the slot. Longer tokens require a byte comparison.
 - The pair table has 2^20 slots, about 43% full. Each `u64` maps `(left ID, right ID)` to the merged ID.
   It covers all 446,189 splits of vocabulary tokens into two vocabulary tokens (233,378 for `cl100k_base`, 108,299 for `r50k_base`, 108,599 for `p50k_base`). IDs fit in 18 bits.
+  Bit 63 marks a slot that no insertion passed. Lookup checks the key first, then stops
+  on a marked mismatch. This avoids reading unrelated entries after a missing pair.
 - A dense 65,536-entry array holds byte-pair ranks for the most common lookup: the first merge.
 - A byte-token table holds the 256 single-byte tokens (IDs 0 to 255).
 - A 65,536-entry array, one per 2- and 3-byte character, holds the character's token when merging may start from
@@ -420,6 +422,8 @@ groups of 1 to 3 digits, and punctuation runs that take trailing CR/LF. Its whit
 The third scanner handles `r50k_base`, `p50k_base` and `p50k_edit`. Contractions are case-sensitive.
 Letter, digit and punctuation runs have no length limit and allow only U+0020 as an optional leading space.
 Whitespace follows `\s++$`, `\s+(?!\S)` and `\s`. All three scanners share the class table and run helpers.
+For runs starting with eight ASCII spaces, they skip further blocks of 32 spaces before
+checking individual scalars. The last space remains available for backtracking.
 
 For each Unicode scalar, the scanner looks up one class byte in `src/unicode_classes.rs` (about 110 KB).
 The generator, `../tools/gen-unicode`, pins `regex` 1.12.4 and `regex-syntax` 0.8.11 to match tiktoken-rs 0.12.0's
@@ -438,9 +442,14 @@ pieces 4–128 bytes long that missed the vocabulary. It allocates on the first 
 miss. Hits require exact byte equality, not just a matching slot. Encoding copies
 IDs from earlier output; counting reuses only the count.
 
-The remaining pieces follow two paths:
+After a vocabulary miss, two bytes stay separate. Three bytes can merge at most once:
+two merges would produce a token for the whole piece. For four bytes, the first merge
+leaves three tokens. Only pairs touching the merged token need a new rank. Both paths
+choose the leftmost minimum without setting up merge arrays.
 
-- Up to 128 bytes, merging uses fixed stack arrays without allocation. Below 32 bytes, a vectorised minimum
+Longer pieces follow two paths:
+
+- From 5 to 128 bytes, merging uses fixed stack arrays without allocation. Below 32 bytes, a vectorised minimum
   finds the lowest rank; its first position breaks ties. Each merge shifts the remaining tokens down,
   which measured faster at this size. From 32 to 128 bytes, parts stay in their first-byte slots, linked to
   their neighbours. A 32-bit key packs rank above position, so the minimum selects the right pair without

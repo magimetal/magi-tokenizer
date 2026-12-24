@@ -1,0 +1,130 @@
+Terminal pair lookup pass on 560fa66, working tree. Apple M5 Pro, macOS arm64, rustc 1.99.1, Blood 0.0.19.
+Fixed source: rust/src:bench/src from 560fa66. Release builds. Throughput in MiB/s.
+Public rows from unfiltered bench vs embedded Blood 0.1.0. BLOOD_THREADS=4; serial calls, not batch.
+
+workload Rust_count Rust_encode Blood_count Blood_encode tiktoken-rs_count tiktoken-rs_encode bpe-openai_count bpe-openai_encode
+o200k/source_1MiB 355 337.7 356.9 351.2 19.8 19.8 52.6 44.8
+o200k/source_48B_chunks 291.4 242.1 291.9 257.5 17.3 17.3 47.2 42.5
+o200k/source_256B_chunks 326.7 298.5 319.9 311.1 18 18 46 44.3
+o200k/multilingual 508.5 473.4 531.8 496.2 39.7 39.7 91 86.3
+o200k/multilingual_varied 83.1 81.1 90.8 90.3 25.5 25.5 40.8 38.6
+o200k/scanner_edges 82 72.9 93.3 85.1 16 16 37.6 30.4
+o200k/long_runs 3720.7 3363.9 4937.2 3739.7 13.6 13.6 151.3 142.6
+o200k/long_unrepeated 96.7 95.2 92 90.7 14.3 14.3 44.3 43.4
+o200k/random_cjk_ineligible 475.8 470.6 426 422.6 22.2 22.2 91.2 88.9
+o200k/special_tokens 239.2 243.9 315.2 316.8 17.5 17.5 - -
+harmony/special_tokens 275.9 266.9 304.2 297 19.7 19.7 - -
+cl100k/source_1MiB 377.5 379.1 344.4 349.2 10.9 10.9 46.9 46.6
+cl100k/source_48B_chunks 296.6 249.5 279.1 252.5 10.7 10.7 45.6 38.1
+cl100k/source_256B_chunks 341.8 303 311.3 304.7 10.9 10.9 46.4 43.7
+cl100k/multilingual 406.4 361.7 427.3 404.3 26.5 26.5 83.4 78.1
+cl100k/multilingual_varied 103.5 101.3 118.6 115.2 25.6 25.6 49.2 47.4
+cl100k/scanner_edges 93.2 75.5 102.2 93.7 10.2 10.2 36.3 31.2
+cl100k/long_runs 3716.9 3374.4 4900.4 3626.8 14.9 14.9 112.4 103.2
+cl100k/long_unrepeated 104.6 104.2 101.4 100.2 15.2 15.2 45.8 44.8
+cl100k/random_cjk_ineligible 154.3 152.3 165.1 164 21.7 21.7 89.4 87.8
+cl100k/special_tokens 323.2 321.2 307 305.5 12.4 12.4 - -
+r50k/source_1MiB 362.8 331.5 394 365.1 12.4 12.4 - -
+r50k/source_48B_chunks 281.8 211.8 307.9 252.4 11.8 11.8 - -
+r50k/source_256B_chunks 327.2 260.5 343 305.5 12.2 12.2 - -
+r50k/multilingual 408.6 354.6 421.6 383.3 26.2 26.2 - -
+r50k/multilingual_varied 118.5 113.6 131.1 122.7 28.6 28.6 - -
+r50k/scanner_edges 92 72.4 109.4 97.6 10.2 10.2 - -
+r50k/long_runs 2858.2 2462.7 4533.9 3545 22.3 22.3 - -
+r50k/long_unrepeated 92.4 92.5 90.8 90.2 19.8 19.8 - -
+r50k/random_cjk_ineligible 130.9 128.3 150 152.9 47.5 47.5 - -
+r50k/special_tokens 300 280.9 320.8 310.8 13 13 - -
+p50k/source_1MiB 379.2 339.7 382.9 382.7 12.9 12.9 - -
+p50k/source_48B_chunks 266.2 210.7 272.1 239.3 11.8 11.8 - -
+p50k/source_256B_chunks 283.6 255.8 284 274.8 11.3 11.3 - -
+p50k/multilingual 404.5 351.5 413.2 375.3 26.4 26.4 - -
+p50k/multilingual_varied 118.5 116.3 137.3 128.5 29.2 29.2 - -
+p50k/scanner_edges 93.6 75.7 111.7 96.7 10.7 10.7 - -
+p50k/long_runs 2668.4 2508.1 4516.3 3704.8 15.4 15.4 - -
+p50k/long_unrepeated 93.4 92.3 89.9 91 19.9 19.9 - -
+p50k/random_cjk_ineligible 131.3 129.7 154.6 153.5 48.9 48.9 - -
+p50k/special_tokens 267.5 248.4 295.5 284.8 13.6 13.6 - -
+p50k_edit/special_tokens 188.9 174.1 197.2 194.6 9.6 9.6 - -
+
+Interleaved Rust trial 1, 5 rounds of at least 65 ms per function. Exact output verified.
+encoding workload 560fa66_count current_count 560fa66_append current_append
+o200k_base source_1MiB 353.6 360.6 361.5 364.6
+o200k_base source_48B_chunks 288.8 300.2 288.4 290.1
+o200k_base source_256B_chunks 328.1 328.8 321.4 331.0
+o200k_base multilingual 504.4 498.7 476.9 469.0
+o200k_base multilingual_varied 62.3 82.0 61.4 78.7
+o200k_base scanner_edges 77.9 82.1 76.2 77.3
+o200k_base long_runs 3679.9 3644.7 3403.4 3418.3
+o200k_base long_unrepeated 75.0 96.2 75.5 96.5
+o200k_base random_cjk_ineligible 306.8 471.1 301.7 469.5
+cl100k_base source_1MiB 377.3 372.5 374.2 373.6
+cl100k_base source_48B_chunks 296.8 278.7 293.0 267.7
+cl100k_base source_256B_chunks 346.1 348.1 343.9 347.9
+cl100k_base multilingual 390.5 401.0 352.6 369.7
+cl100k_base multilingual_varied 80.4 102.6 78.1 101.5
+cl100k_base scanner_edges 89.5 92.1 84.8 90.7
+cl100k_base long_runs 3717.4 3694.1 3387.8 3361.1
+cl100k_base long_unrepeated 81.7 102.4 82.5 100.5
+cl100k_base random_cjk_ineligible 116.5 149.8 116.7 153.3
+r50k_base source_1MiB 406.5 423.1 388.1 384.9
+r50k_base source_48B_chunks 304.7 311.8 288.4 290.8
+r50k_base source_256B_chunks 345.6 353.5 325.9 332.3
+r50k_base multilingual 396.6 411.1 363.8 376.4
+r50k_base multilingual_varied 92.6 119.4 91.6 115.8
+r50k_base scanner_edges 93.2 94.8 90.3 92.7
+r50k_base long_runs 2669.1 2777.9 2437.2 2560.4
+r50k_base long_unrepeated 78.4 93.0 76.9 92.7
+r50k_base random_cjk_ineligible 121.7 131.4 121.4 130.3
+p50k_base source_1MiB 413.0 420.0 379.5 391.3
+p50k_base source_48B_chunks 276.2 275.2 253.5 267.6
+p50k_base source_256B_chunks 303.1 306.9 291.4 297.2
+p50k_base multilingual 397.8 411.6 368.5 371.4
+p50k_base multilingual_varied 94.5 118.6 92.7 116.6
+p50k_base scanner_edges 93.3 94.0 91.0 92.8
+p50k_base long_runs 2834.1 2860.0 2593.7 2624.0
+p50k_base long_unrepeated 78.6 93.2 78.3 92.6
+p50k_base random_cjk_ineligible 123.7 131.9 123.2 131.0
+
+Interleaved Rust trial 2, 5 rounds of at least 65 ms per function. Exact output verified.
+encoding workload 560fa66_count current_count 560fa66_append current_append
+o200k_base source_1MiB 245.3 237.3 245.5 244.9
+o200k_base source_48B_chunks 194.7 194.0 194.8 196.9
+o200k_base source_256B_chunks 229.8 232.9 222.1 223.4
+o200k_base multilingual 341.0 335.5 320.7 319.0
+o200k_base multilingual_varied 42.5 57.1 42.7 53.0
+o200k_base scanner_edges 51.7 53.8 50.5 53.3
+o200k_base long_runs 2548.0 2505.6 2325.5 2319.4
+o200k_base long_unrepeated 51.4 65.8 51.6 65.2
+o200k_base random_cjk_ineligible 206.3 322.8 207.0 322.9
+cl100k_base source_1MiB 265.3 266.0 269.8 269.5
+cl100k_base source_48B_chunks 205.2 203.1 200.4 203.9
+cl100k_base source_256B_chunks 246.5 248.0 240.6 245.1
+cl100k_base multilingual 264.0 269.0 240.3 251.0
+cl100k_base multilingual_varied 54.7 70.5 52.5 67.5
+cl100k_base scanner_edges 59.6 61.6 58.3 60.9
+cl100k_base long_runs 2527.6 2530.0 2307.6 2308.5
+cl100k_base long_unrepeated 57.1 71.0 57.0 70.9
+cl100k_base random_cjk_ineligible 78.5 105.4 78.4 108.0
+r50k_base source_1MiB 266.1 278.2 254.0 260.3
+r50k_base source_48B_chunks 196.9 199.6 189.2 193.4
+r50k_base source_256B_chunks 228.0 233.6 218.6 219.2
+r50k_base multilingual 267.9 276.3 244.5 252.1
+r50k_base multilingual_varied 61.4 80.9 62.3 76.4
+r50k_base scanner_edges 64.4 65.0 59.1 63.9
+r50k_base long_runs 1818.0 1815.5 1643.6 1645.3
+r50k_base long_unrepeated 52.9 63.5 52.5 63.7
+r50k_base random_cjk_ineligible 83.5 89.4 83.0 89.2
+p50k_base source_1MiB 267.8 278.3 263.2 256.9
+p50k_base source_48B_chunks 176.5 179.3 173.7 178.2
+p50k_base source_256B_chunks 197.1 195.5 187.4 195.1
+p50k_base multilingual 282.9 289.6 258.5 263.5
+p50k_base multilingual_varied 64.1 76.6 62.7 79.8
+p50k_base scanner_edges 61.2 57.3 59.7 56.4
+p50k_base long_runs 1531.0 1855.7 1585.1 1081.9
+p50k_base long_unrepeated 54.2 63.4 53.5 65.3
+p50k_base random_cjk_ineligible 84.2 89.0 83.8 89.1
+
+Focused repeat, 5 rounds of at least 180 ms per function.
+p50k_base source_48B_chunks 184.1 184.4 179.4 182.1
+p50k_base scanner_edges 63.3 65.4 61.6 62.6
+p50k_base long_runs 1813.9 1819.2 1679.4 1677.9

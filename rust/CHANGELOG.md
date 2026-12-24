@@ -14,6 +14,10 @@ Notable changes to magi-tokenizer. Versions are published on [crates.io](https:/
 
 ### Changed
 
+- Skip blocks of ASCII spaces and merge three- and four-byte vocabulary misses
+  directly, without initializing merge arrays.
+- Stop unsuccessful merge-pair lookups at the last possible slot. The marker
+  uses one spare bit per slot and does not increase table size.
 - Reuse verified short merges and periodic token cycles. Scan complete ASCII
   blocks and CJK runs and compute window positions inside overlaps only.
 - Whole-piece fallback now uses about seven scratch bytes per input byte plus

@@ -1,5 +1,10 @@
 # Blood changelog
 
+## 0.1.1 · 2026-12-25
+
+- Updated workspace and CI from Blood 0.0.19 to 0.0.23.
+- Tokenizer API, vocabulary data and Unicode tables remain unchanged.
+
 ## 0.1.0 · 2026-12-23
 
 First Git release: `blood-v0.1.0` for Blood 0.0.19.

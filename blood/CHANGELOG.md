@@ -11,6 +11,14 @@
   and Unicode tables remain unchanged.
 - CI now builds an app that owns `magi.core` and imports the tokenizer from Git.
 
+### Release verification
+
+Full unfiltered benchmark passed all 84 checks on `bab9fafb1ffb8ec37def9616e9f391f4937727d3`
+with embedded Blood 0.0.23, including `fixture_200k` and `session_snapshots` for all six encodings.
+Both CI workflows passed. Fresh apps on Blood 0.0.23 and 0.0.22 installed `blood-v0.2.0` from GitHub
+and ran all six encodings with a frozen dependency lock and no capability grants. An app that owns
+`magi.core` also passed on both versions.
+
 ## 0.1.1 · 2026-12-25
 
 - Updated workspace and CI from Blood 0.0.19 to 0.0.23.

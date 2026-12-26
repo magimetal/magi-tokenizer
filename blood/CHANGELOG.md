@@ -5,6 +5,13 @@
 - Updated workspace and CI from Blood 0.0.19 to 0.0.23.
 - Tokenizer API, vocabulary data and Unicode tables remain unchanged.
 
+### Release verification
+
+Full unfiltered benchmark passed all 84 checks on `a833f25da8436ec0293268bd56c7686742742847`
+with embedded Blood 0.0.23, including `fixture_200k` and `session_snapshots` for all six encodings.
+Both CI workflows passed. A fresh app installed `blood-v0.1.1` from GitHub and ran all six
+encodings with a frozen dependency lock and no capability grants.
+
 ## 0.1.0 · 2026-12-23
 
 First Git release: `blood-v0.1.0` for Blood 0.0.19.

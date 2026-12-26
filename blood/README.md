@@ -6,16 +6,16 @@ see [upstream safety notes](https://github.com/anomalyco/blood/blob/v0.0.23/.git
 
 ## Install
 
-From a Blood 0.0.23 application. Replace `FULL_COMMIT_SHA` with a 40-character
-commit that contains package version 0.2.0 or later:
+From a Blood 0.0.23 application:
 
 ```sh
-blood pkg add https://github.com/magimetal/magi-tokenizer.git --rev=FULL_COMMIT_SHA --path=blood --name=magi_tokenizer
+blood pkg add https://github.com/magimetal/magi-tokenizer.git --tag=blood-v0.2.0 --path=blood --name=magi_tokenizer
 ```
 
 Blood reserves `blood` as a package name. Use `--name=magi_tokenizer` and keep
-`package.lock`. No install scripts or capability grants needed. The package
-claims only `magi_tokenizer`, so your app can own `magi.*`.
+`package.lock`. Replace `--tag=blood-v0.2.0` with `--rev=FULL_COMMIT_SHA` to
+select a specific revision. No install scripts or capability grants needed.
+The package claims only `magi_tokenizer`, so your app can own `magi.*`.
 
 ```blood
 namespace demo

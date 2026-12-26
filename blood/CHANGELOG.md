@@ -1,6 +1,6 @@
 # Blood changelog
 
-## 0.2.0 · Unreleased
+## 0.2.0 · 2026-12-26
 
 - **Breaking:** renamed the package and root namespace from `magi` to
   `magi_tokenizer`. Apps that define their own `magi.*` packages can now

@@ -15,11 +15,10 @@ does not apply. No model-name lookup.
 
 ## Blood
 
-Add the Git dependency from your Blood 0.0.23 app. Replace `FULL_COMMIT_SHA`
-with a 40-character commit that contains Blood package 0.2.0 or later:
+Add the Git dependency from your Blood 0.0.23 app:
 
 ```sh
-blood pkg add https://github.com/magimetal/magi-tokenizer.git --rev=FULL_COMMIT_SHA --path=blood --name=magi_tokenizer
+blood pkg add https://github.com/magimetal/magi-tokenizer.git --tag=blood-v0.2.0 --path=blood --name=magi_tokenizer
 ```
 
 Keep `package.lock` for reproducible builds. Blood reserves the name `blood`,

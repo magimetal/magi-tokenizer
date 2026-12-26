@@ -1,4 +1,4 @@
-namespace magi
+namespace magi_tokenizer
 
 @derive(Copy, Eq)
 pub enum Encoding { O200kBase, O200kHarmony, Cl100kBase, R50kBase, P50kBase, P50kEdit }

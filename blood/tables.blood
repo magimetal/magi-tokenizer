@@ -1,4 +1,4 @@
-namespace magi
+namespace magi_tokenizer
 
 priv const NONE: u32 = 0xffffffff
 priv const MASK: u64 = 0x3ffff

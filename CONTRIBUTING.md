@@ -21,10 +21,14 @@ committing changes. Replace `REPO` with the absolute checkout path and `SHA`
 with its 40-character commit ID:
 
 ```sh
-blood pkg add file:///REPO/.git --name=magi --path=blood --rev=SHA
+blood pkg add file:///REPO/.git --name=magi_tokenizer --path=blood --rev=SHA
 blood check
 blood build --release --frozen -o demo
 ```
+
+`tests/coexistence` is a separate workspace that owns `magi.*`. Copy it outside
+the checkout, run the same `blood pkg add` command in its `app` directory, then
+run `blood build magi.app.main --release --frozen -o run-app` at its root.
 
 ## Generate Blood data
 

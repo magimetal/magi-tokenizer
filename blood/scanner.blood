@@ -1,4 +1,4 @@
-namespace magi
+namespace magi_tokenizer
 
 @derive(Copy, Eq)
 priv enum Pattern { O, Cl, R }

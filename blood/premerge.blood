@@ -1,4 +1,4 @@
-namespace magi
+namespace magi_tokenizer
 
 // Keys are one to three bytes from trusted vocabulary data. Prefix the
 // length implicitly with 1 so that leading zeroes cannot alias shorter keys.

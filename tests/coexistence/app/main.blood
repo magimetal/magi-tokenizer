@@ -1,0 +1,15 @@
+namespace magi.app
+
+// This application owns magi.*. The tokenizer must not claim that root.
+priv fn fits(m: magi_tokenizer.Tokenizer, budget: magi.core.Budget, text: str) -> bool {
+    budget.fits(m.count_ordinary(text))
+}
+
+pub fn main() -> u8 fails { Malformed } {
+    let m = magi_tokenizer.Tokenizer.new()?
+    let text = "Hello, world!"
+    if m.encode_ordinary(text) != [13225, 11, 2375, 0] { return 1 }
+    if !fits(m, magi.core.Budget { limit: 4 }, text) { return 1 }
+    if fits(m, magi.core.Budget { limit: 3 }, text) { return 1 }
+    0
+}

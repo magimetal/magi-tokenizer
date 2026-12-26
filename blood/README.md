@@ -6,21 +6,22 @@ see [upstream safety notes](https://github.com/anomalyco/blood/blob/v0.0.23/.git
 
 ## Install
 
-From a Blood 0.0.23 application:
+From a Blood 0.0.23 application. Replace `FULL_COMMIT_SHA` with a 40-character
+commit that contains package version 0.2.0 or later:
 
 ```sh
-blood pkg add https://github.com/magimetal/magi-tokenizer.git --tag=blood-v0.1.1 --path=blood --name=magi
+blood pkg add https://github.com/magimetal/magi-tokenizer.git --rev=FULL_COMMIT_SHA --path=blood --name=magi_tokenizer
 ```
 
-Blood reserves `blood` as a package name. Use `--name=magi` and keep
-`package.lock`. Replace `--tag=blood-v0.1.1` with `--rev=FULL_COMMIT_SHA` to
-select a specific revision. No install scripts or capability grants needed.
+Blood reserves `blood` as a package name. Use `--name=magi_tokenizer` and keep
+`package.lock`. No install scripts or capability grants needed. The package
+claims only `magi_tokenizer`, so your app can own `magi.*`.
 
 ```blood
 namespace demo
 
 pub fn main() -> u8 fails { Malformed } {
-    let m = magi.Tokenizer.new()?
+    let m = magi_tokenizer.Tokenizer.new()?
     let ids = m.encode_ordinary("Hello, world!")
     if ids != [13225, 11, 2375, 0] { return 1 }
     if m.decode(ids) != .Some("Hello, world!") { return 1 }
@@ -29,7 +30,7 @@ pub fn main() -> u8 fails { Malformed } {
 ```
 
 `new()?` uses o200k_base. For other encodings, call
-`magi.Tokenizer.for_encoding(.Cl100kBase)?`. The package contains four
+`magi_tokenizer.Tokenizer.for_encoding(.Cl100kBase)?`. The package contains four
 rank streams and Unicode 16 classes. Initialization decodes the selected
 stream and builds lookup tables in memory. `Malformed` reports invalid data.
 Build once, reuse for successive calls. No files or network needed.
@@ -38,6 +39,25 @@ On Apple M5 Pro, default initialization plus first count took 44 ms
 (median of 11 processes, 29.39 MiB peak resident memory). The six-encoding
 example executable was 3.8 MiB. For low startup latency, see optional
 [file loading](#fast-startup-with-immutable-vocabulary-files).
+
+## Migrate from 0.1.x
+
+Version 0.2.0 renames the package and namespace from `magi` to
+`magi_tokenizer`. No alias for the old name. Token IDs, counts, decoding,
+encodings and method signatures are unchanged.
+
+1. Run `blood pkg remove magi`.
+2. Add `magi_tokenizer` with the [install command](#install).
+3. Change qualified names:
+
+```blood
+let m = magi.Tokenizer.new()?            // 0.1.x
+let m = magi_tokenizer.Tokenizer.new()?  // 0.2.0
+```
+
+The old release stays available under its old name:
+`--tag=blood-v0.1.1 --path=blood --name=magi`. An app that defines its own
+`magi.*` packages cannot install it.
 
 ## Build from source
 
@@ -77,10 +97,10 @@ does not verify runtime behavior on another host.
 
 ## Library
 
-Inside this workspace, use `Dep { name: "magi" }`. Serial methods need no services.
+Inside this workspace, use `Dep { name: "magi_tokenizer" }`. Serial methods need no services.
 
 ```blood
-let m = magi.Tokenizer.new()?
+let m = magi_tokenizer.Tokenizer.new()?
 let ids = m.encode_ordinary("Hello, world!")
 let n = m.count_ordinary("Hello, world!")
 let text = m.decode(ids)
@@ -106,15 +126,15 @@ let text = m.decode(ids)
 ### Optional workspace adapters
 
 The Git dependency above needs no host services. In this repository, add
-`Dep { name: "magi_host" }` alongside `Dep { name: "magi" }` to use the
+`Dep { name: "magi_host" }` alongside `Dep { name: "magi_tokenizer" }` to use the
 [filesystem and worker adapters](../extras/host/). File operations need
 `std.sys.Fs`. Parallel operations need `std.tasks.Tasks`. See the
 [CLI](../tools/cli/) for service wiring.
 
 If your app already has trusted MAGI3 or MAGI4 bytes, use the core library
-directly. `magi.Tokenizer.from_snapshot(encoding, move bytes, move classes)?`
-takes ownership. `magi.Tokenizer.from_vocabulary(encoding, bytes, move classes)?`
-borrows the vocabulary. Both own the Unicode bytes from `magi.unicode_bytes()?`.
+directly. `magi_tokenizer.Tokenizer.from_snapshot(encoding, move bytes, move classes)?`
+takes ownership. `magi_tokenizer.Tokenizer.from_vocabulary(encoding, bytes, move classes)?`
+borrows the vocabulary. Both own the Unicode bytes from `magi_tokenizer.unicode_bytes()?`.
 
 ### Fast startup with immutable vocabulary files
 

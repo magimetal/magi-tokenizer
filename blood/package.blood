@@ -1,5 +1,5 @@
 Package {
-    name: "magi"
-    version: "0.1.1"
+    name: "magi_tokenizer"
+    version: "0.2.0"
     caps: []
 }

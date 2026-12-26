@@ -7,7 +7,7 @@ requires the other language, a separate vocabulary download or a data path.
 | Package | Default | Other encodings | Example |
 |---|---|---|---|
 | [magi-tokenizer](rust/) · Rust 1.88+ | o200k_base | Harmony included, other families behind Cargo features | [Rust](examples/rust/src/main.rs) |
-| [magi](blood/) · Blood 0.0.23 | o200k_base | All six included | [Blood](examples/blood/main.blood) |
+| [magi_tokenizer](blood/) · Blood 0.0.23 | o200k_base | All six included | [Blood](examples/blood/main.blood) |
 
 Supported encodings: `o200k_base`, `o200k_harmony`, `cl100k_base`, `r50k_base`,
 `p50k_base` and `p50k_edit`. Choose an encoding explicitly when the default
@@ -15,24 +15,26 @@ does not apply. No model-name lookup.
 
 ## Blood
 
-Add the Git dependency from your Blood 0.0.23 app:
+Add the Git dependency from your Blood 0.0.23 app. Replace `FULL_COMMIT_SHA`
+with a 40-character commit that contains Blood package 0.2.0 or later:
 
 ```sh
-blood pkg add https://github.com/magimetal/magi-tokenizer.git --tag=blood-v0.1.1 --path=blood --name=magi
+blood pkg add https://github.com/magimetal/magi-tokenizer.git --rev=FULL_COMMIT_SHA --path=blood --name=magi_tokenizer
 ```
 
 Keep `package.lock` for reproducible builds. Blood reserves the name `blood`,
-so specify `--name=magi`. In a function that propagates `Malformed`:
+so specify `--name=magi_tokenizer`. In a function that propagates `Malformed`:
 
 ```blood
-let m = magi.Tokenizer.new()?
+let m = magi_tokenizer.Tokenizer.new()?
 let ids = m.encode_ordinary("Hello, world!")  // [13225, 11, 2375, 0]
 let count = m.count_ordinary("Hello, world!")
 let text = m.decode(ids)
 ```
 
 Reuse `m`. Initialization builds lookup tables for the selected encoding once.
-For a different encoding use `magi.Tokenizer.for_encoding(.Cl100kBase)?`.
+For a different encoding use `magi_tokenizer.Tokenizer.for_encoding(.Cl100kBase)?`.
+Blood 0.1.x used the name `magi`. See [migration](blood/README.md#migrate-from-01x).
 Blood is pre-alpha. See [upstream safety notes](https://github.com/anomalyco/blood/blob/v0.0.23/.github/SECURITY.md).
 
 ## Rust

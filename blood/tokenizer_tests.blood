@@ -1,4 +1,4 @@
-namespace magi
+namespace magi_tokenizer
 
 test "append, count and invalid bytes" {
     let m = Tokenizer.new()?

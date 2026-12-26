@@ -1,4 +1,4 @@
-namespace magi
+namespace magi_tokenizer
 
 // Short pieces stay on the stack. Recompute only the two changed edges.
 @inline(always)

@@ -1,0 +1,5 @@
+namespace magi.core
+
+pub struct Budget { pub limit: u64 }
+
+pub fn Budget.fits(b: Budget, used: u64) -> bool { used <= b.limit }

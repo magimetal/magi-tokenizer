@@ -1,5 +1,5 @@
 Package {
     name: "magi_cli"
     entry: "magi_cli.main"
-    deps: [Dep { name: "magi" }, Dep { name: "magi_host" }]
+    deps: [Dep { name: "magi_tokenizer" }, Dep { name: "magi_host" }]
 }

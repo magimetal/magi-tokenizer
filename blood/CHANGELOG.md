@@ -1,5 +1,16 @@
 # Blood changelog
 
+## 0.2.0 · 2026-12-26
+
+- **Breaking:** renamed the package and root namespace from `magi` to
+  `magi_tokenizer`. Apps that define their own `magi.*` packages can now
+  install the library from Git. Use `--name=magi_tokenizer` and replace
+  `magi.Tokenizer.new()?` with `magi_tokenizer.Tokenizer.new()?`.
+  No alias for the old name. See [migration](README.md#migrate-from-01x).
+- Token IDs, counts, decoding, encodings, method signatures, vocabulary data
+  and Unicode tables remain unchanged.
+- CI now builds an app that owns `magi.core` and imports the tokenizer from Git.
+
 ## 0.1.1 · 2026-12-25
 
 - Updated workspace and CI from Blood 0.0.19 to 0.0.23.

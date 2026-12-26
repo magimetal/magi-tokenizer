@@ -1,4 +1,4 @@
-namespace magi
+namespace magi_tokenizer
 
 // A cheap prefix test proposes a period. Only a full byte comparison can
 // establish that shifting by that period preserves the piece, tail included.

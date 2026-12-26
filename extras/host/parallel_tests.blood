@@ -2,11 +2,11 @@ namespace magi_host
 
 test "parallel batches keep input order and isolation" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let encodings: Vec<magi.Encoding> = [.O200kBase, .O200kHarmony, .Cl100kBase, .R50kBase, .P50kBase, .P50kEdit]
+        let encodings: Vec<magi_tokenizer.Encoding> = [.O200kBase, .O200kHarmony, .Cl100kBase, .R50kBase, .P50kBase, .P50kEdit]
         let texts: Vec<str> = ["", "foo", "bar", "<|endoftext|>", "😀", "\n", std.text.repeat("中文abc", 3000)]
         for i in 0..257 { texts.push("$i: abc  中文") }
         for e in encodings {
-            let m = magi.Tokenizer.for_encoding(e)?
+            let m = magi_tokenizer.Tokenizer.for_encoding(e)?
             assert count_ordinary_batch(m, []).is_empty()
             assert encode_ordinary_batch(m, []).is_empty()
             let ids = encode_ordinary_batch(m, texts)
@@ -22,7 +22,7 @@ test "parallel batches keep input order and isolation" {
 
 test "numeric tables split without whitespace" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let m = magi.Tokenizer.for_encoding(.O200kBase)?
+        let m = magi_tokenizer.Tokenizer.for_encoding(.O200kBase)?
         let text = std.text.repeat("1234,567,0,9,", 12000)
         assert m.document_spans(text, 4).len() == 4
         let ids = m.encode_ordinary(text)
@@ -33,13 +33,13 @@ test "numeric tables split without whitespace" {
 
 test "single-document parallelism preserves order across cuts, gaps and serial fallback" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let encodings: Vec<magi.Encoding> = [.O200kBase, .O200kHarmony, .Cl100kBase, .R50kBase, .P50kBase, .P50kEdit]
+        let encodings: Vec<magi_tokenizer.Encoding> = [.O200kBase, .O200kHarmony, .Cl100kBase, .R50kBase, .P50kBase, .P50kEdit]
         let blocks = std.text.repeat("We'LL 你好😀\r\n !\n/\t A'ſ 1234567 <|endoftext|> ", 4000)
         let long = std.text.repeat("你", 49152)
         let gap = std.text.repeat("z", 65536)
         let mixed = "$gap $gap"
         for e in encodings {
-            let m = magi.Tokenizer.for_encoding(e)?
+            let m = magi_tokenizer.Tokenizer.for_encoding(e)?
             assert m.document_spans(blocks, 4).len() == 4
             assert m.document_spans(blocks, 1).is_empty()
             assert m.document_spans(long, 4).is_empty()

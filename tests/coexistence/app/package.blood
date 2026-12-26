@@ -1,0 +1,6 @@
+Package {
+    name: "magi.app"
+    entry: "magi.app.main"
+    caps: []
+    deps: [Dep { name: "magi.core" }]
+}

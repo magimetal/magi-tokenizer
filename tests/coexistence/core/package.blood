@@ -1,0 +1,4 @@
+Package {
+    name: "magi.core"
+    caps: []
+}

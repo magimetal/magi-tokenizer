@@ -1,7 +1,7 @@
 namespace magi_host
 
 /// Encode one document in scanner-safe spans. Preserve serial token order.
-pub fn encode_ordinary_parallel(m: magi.Tokenizer, text: str) -> Vec<u32> needs { std.tasks.Tasks } {
+pub fn encode_ordinary_parallel(m: magi_tokenizer.Tokenizer, text: str) -> Vec<u32> needs { std.tasks.Tasks } {
     let spans = m.document_spans(text, std.tasks.Tasks.width())
     if spans.is_empty() { return m.encode_ordinary(text) }
     let chunks = std.tasks.par_map(spans) { span => m.encode_ordinary(text[span.start..span.end]) }
@@ -13,7 +13,7 @@ pub fn encode_ordinary_parallel(m: magi.Tokenizer, text: str) -> Vec<u32> needs 
 }
 
 /// Count one document without materializing a list of token IDs.
-pub fn count_ordinary_parallel(m: magi.Tokenizer, text: str) -> u64 needs { std.tasks.Tasks } {
+pub fn count_ordinary_parallel(m: magi_tokenizer.Tokenizer, text: str) -> u64 needs { std.tasks.Tasks } {
     let spans = m.document_spans(text, std.tasks.Tasks.width())
     if spans.is_empty() { return m.count_ordinary(text) }
     let counts = std.tasks.par_map(spans) { span => m.count_ordinary(text[span.start..span.end]) }

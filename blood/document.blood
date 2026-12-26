@@ -1,4 +1,4 @@
-namespace magi
+namespace magi_tokenizer
 
 // Never cut a BPE piece. A space after a non-whitespace scalar starts a
 // new piece in all three scanners (possibly a prefix for the next word).

@@ -1,4 +1,4 @@
-namespace magi
+namespace magi_tokenizer
 
 pub struct SpecialToken { text: str, id: u32 }
 pub struct DisallowedSpecialToken { token: str, position: u64 }

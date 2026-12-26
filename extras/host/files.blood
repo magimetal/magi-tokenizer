@@ -1,21 +1,21 @@
 namespace magi_host
 
 /// Load trusted table snapshots once. No filesystem service needed afterwards.
-pub fn open(dir: str, encoding: magi.Encoding) -> magi.Tokenizer needs { std.sys.Fs } fails { std.sys.IoError, Malformed } {
+pub fn open(dir: str, encoding: magi_tokenizer.Encoding) -> magi_tokenizer.Tokenizer needs { std.sys.Fs } fails { std.sys.IoError, Malformed } {
     let name = encoding.vocabulary_name()
     let bytes = std.sys.Fs.read("$dir/$name.bin")?
-    magi.Tokenizer.from_snapshot(encoding, move bytes, std.sys.Fs.read("$dir/unicode.bin")?)?
+    magi_tokenizer.Tokenizer.from_snapshot(encoding, move bytes, std.sys.Fs.read("$dir/unicode.bin")?)?
 }
 
 /// Borrow a caller-owned immutable mapping and load companion Unicode classes.
-pub fn from_vocabulary(dir: str, encoding: magi.Encoding, bytes: [u8]) -> magi.Tokenizer needs { std.sys.Fs } fails { std.sys.IoError, Malformed } {
-    magi.Tokenizer.from_vocabulary(encoding, bytes, std.sys.Fs.read("$dir/unicode.bin")?)?
+pub fn from_vocabulary(dir: str, encoding: magi_tokenizer.Encoding, bytes: [u8]) -> magi_tokenizer.Tokenizer needs { std.sys.Fs } fails { std.sys.IoError, Malformed } {
+    magi_tokenizer.Tokenizer.from_vocabulary(encoding, bytes, std.sys.Fs.read("$dir/unicode.bin")?)?
 }
 
 pub fn export_all(dest: str) needs { std.sys.Fs } fails { std.sys.IoError, Malformed } {
     std.sys.Fs.make_dir_all(dest)?
-    std.sys.Fs.write("$dest/unicode.bin", magi.unicode_bytes()?)?
-    let bases: Vec<magi.Encoding> = [.O200kBase, .Cl100kBase, .R50kBase, .P50kBase]
+    std.sys.Fs.write("$dest/unicode.bin", magi_tokenizer.unicode_bytes()?)?
+    let bases: Vec<magi_tokenizer.Encoding> = [.O200kBase, .Cl100kBase, .R50kBase, .P50kBase]
     for base in bases {
         let name = base.vocabulary_name()
         std.sys.Fs.write("$dest/$name.bin", base.vocabulary_bytes()?)?

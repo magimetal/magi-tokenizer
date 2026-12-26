@@ -43,10 +43,19 @@ jobs:
           blood new demo
           cd demo
           cp "$GITHUB_WORKSPACE/examples/blood/main.blood" main.blood
-          blood pkg add "file://$GITHUB_WORKSPACE/.git" --name=magi --path=blood --rev="$GITHUB_SHA"
+          blood pkg add "file://$GITHUB_WORKSPACE/.git" --name=magi_tokenizer --path=blood --rev="$GITHUB_SHA"
           blood check
           blood build --release --frozen -o run-demo
           ./run-demo
+      - name: Test Git dependency in an app that owns magi.*
+        run: |
+          cp -R "$GITHUB_WORKSPACE/tests/coexistence" "$RUNNER_TEMP/coexistence"
+          cd "$RUNNER_TEMP/coexistence/app"
+          blood pkg add "file://$GITHUB_WORKSPACE/.git" --name=magi_tokenizer --path=blood --rev="$GITHUB_SHA"
+          cd "$RUNNER_TEMP/coexistence"
+          blood check
+          blood build magi.app.main --release --frozen -o run-app
+          ./run-app
       - uses: dtolnay/rust-toolchain@stable
       - name: Verify embedded and mapped against references
         env:

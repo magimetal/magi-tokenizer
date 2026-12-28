@@ -10,6 +10,15 @@
 - Run the same tests in an external app with a frozen Git dependency.
 - No changes to runtime behavior, vocabulary, API or dependencies.
 
+### Release verification
+
+Release commit [2639b56](https://github.com/magimetal/magi-tokenizer/commit/2639b568feac4fc8a46ac62d315b0c5e5d5a79a9)
+passed both CI workflows and all 84 checks in the unfiltered release benchmark
+with `MAGI_TOKENIZER_ASSETS` set, including `fixture_200k` and `session_snapshots`
+for all six encodings. Fresh apps installed `blood-v0.2.1` from GitHub on Blood
+0.0.23 and 0.0.22. Both passed the eight vectors, the six-encoding demo and
+the `magi.core` coexistence check with frozen locks.
+
 ## 0.2.0 · 2026-12-26
 
 - **Breaking:** renamed the package and root namespace from `magi` to

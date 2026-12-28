@@ -15,6 +15,14 @@ Notable changes to magi-tokenizer. Versions are published on [crates.io](https:/
   OpenAI's tokenizer worker and Python tiktoken 0.14.0 ([#34](https://github.com/magimetal/magi-tokenizer/issues/34)).
 - No changes to runtime behavior, vocabulary, API or dependencies.
 
+### Release verification
+
+Release commit [2639b56](https://github.com/magimetal/magi-tokenizer/commit/2639b568feac4fc8a46ac62d315b0c5e5d5a79a9)
+passed both CI workflows and all 84 checks in the unfiltered release benchmark
+with `MAGI_TOKENIZER_ASSETS` set, including `fixture_200k` and `session_snapshots`
+for all six encodings. A fresh consumer installed 0.1.2 from crates.io and passed
+all eight ordinary vectors with default features.
+
 ## [0.1.1] - 2026-12-24
 
 Compatible with 0.1.0. Rust 1.88, vocabulary data and Unicode 16 remain unchanged.

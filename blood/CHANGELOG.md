@@ -1,5 +1,15 @@
 # Blood changelog
 
+## 0.2.1 · 2026-12-28
+
+- Document ordinary `o200k_base` as a local text estimate for `gpt-6.2-sol`,
+  `gpt-6.2-astra` and `gpt-6.3-astra`. The [evidence](https://github.com/magimetal/magi-tokenizer/blob/d9d4b19/docs/gpt-6-estimates.md)
+  covers the GPT-6.x tokenizer, not a specific server route.
+- Check exact IDs, counts and decoded bytes on eight synthetic inputs against
+  OpenAI's tokenizer worker and Python tiktoken 0.14.0 ([#34](https://github.com/magimetal/magi-tokenizer/issues/34)).
+- Run the same tests in an external app with a frozen Git dependency.
+- No changes to runtime behavior, vocabulary, API or dependencies.
+
 ## 0.2.0 · 2026-12-26
 
 - **Breaking:** renamed the package and root namespace from `magi` to

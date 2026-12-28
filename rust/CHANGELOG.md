@@ -6,6 +6,15 @@ Notable changes to magi-tokenizer. Versions are published on [crates.io](https:/
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-28
+
+- Document ordinary `o200k_base` as a local text estimate for `gpt-6.2-sol`,
+  `gpt-6.2-astra` and `gpt-6.3-astra`. The [evidence](https://github.com/magimetal/magi-tokenizer/blob/d9d4b19/docs/gpt-6-estimates.md)
+  covers the GPT-6.x tokenizer, not a specific server route.
+- Check exact IDs, counts and decoded bytes on eight synthetic inputs against
+  OpenAI's tokenizer worker and Python tiktoken 0.14.0 ([#34](https://github.com/magimetal/magi-tokenizer/issues/34)).
+- No changes to runtime behavior, vocabulary, API or dependencies.
+
 ## [0.1.1] - 2026-12-24
 
 Compatible with 0.1.0. Rust 1.88, vocabulary data and Unicode 16 remain unchanged.
@@ -192,7 +201,8 @@ First release. Published from commit `23c0680` with the version set to 0.0.1 loc
 - Licensing: license expression `Apache-2.0 AND MIT AND Unicode-3.0`, full Unicode License v3 in `NOTICE`
   ([#5](https://github.com/magimetal/magi-tokenizer/issues/5)).
 
-[Unreleased]: https://github.com/magimetal/magi-tokenizer/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/magimetal/magi-tokenizer/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/magimetal/magi-tokenizer/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/magimetal/magi-tokenizer/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/magimetal/magi-tokenizer/compare/v0.0.2...v0.1.0
 [0.0.2]: https://github.com/magimetal/magi-tokenizer/compare/23c0680...v0.0.2

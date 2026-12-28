@@ -139,6 +139,12 @@ The library exposes encodings, not a model-name router. Your application chooses
 magi-code v0.97.6 also routes `gpt-6-*` and `gpt-6.1-*`, including `gpt-6-astra`, to `o200k_base`.
 Its maintainer validated that routing in magi-code; it is not a mapping supplied by this library.
 
+For `gpt-6.2-sol`, `gpt-6.2-astra` and `gpt-6.3-astra`, use
+`magi_tokenizer::o200k_base::count_ordinary(text)` for a local text estimate.
+[Eight samples](https://github.com/magimetal/magi-tokenizer/blob/main/docs/gpt-6-estimates.md)
+match OpenAI's GPT-6.x tokenizer. This does not confirm any of the three route
+encodings or include request framing.
+
 ### Input and platforms
 
 Encoding accepts `&str`: valid UTF-8 only. Convert other bytes first, for example with `String::from_utf8_lossy`

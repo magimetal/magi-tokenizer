@@ -42,9 +42,10 @@ jobs:
           cd "$RUNNER_TEMP"
           blood new demo
           cd demo
-          cp "$GITHUB_WORKSPACE/examples/blood/main.blood" main.blood
+          cp "$GITHUB_WORKSPACE/examples/blood/"main*.blood .
           blood pkg add "file://$GITHUB_WORKSPACE/.git" --name=magi_tokenizer --path=blood --rev="$GITHUB_SHA"
           blood check
+          blood test --release --frozen
           blood build --release --frozen -o run-demo
           ./run-demo
       - name: Test Git dependency in an app that owns magi.*

@@ -13,6 +13,10 @@ Supported encodings: `o200k_base`, `o200k_harmony`, `cl100k_base`, `r50k_base`,
 `p50k_base` and `p50k_edit`. Choose an encoding explicitly when the default
 does not apply. No model-name lookup.
 
+For `gpt-6.2-sol`, `gpt-6.2-astra` and `gpt-6.3-astra`, use ordinary `o200k_base`
+for [local text estimates](docs/gpt-6-estimates.md). The GPT-6.x tokenizer
+agrees on eight examples. Exact route encodings remain unconfirmed.
+
 ## Blood
 
 Add the Git dependency from your Blood 0.0.23 app:

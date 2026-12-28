@@ -40,6 +40,19 @@ On Apple M5 Pro, default initialization plus first count took 44 ms
 example executable was 3.8 MiB. For low startup latency, see optional
 [file loading](#fast-startup-with-immutable-vocabulary-files).
 
+## Local estimates for GPT-6.2 and GPT-6.3
+
+For `gpt-6.2-sol`, `gpt-6.2-astra` and `gpt-6.3-astra`, count ordinary text:
+
+```blood
+let m = magi_tokenizer.Tokenizer.for_encoding(.O200kBase)?
+let estimate = m.count_ordinary(text)
+```
+
+[Eight samples](https://github.com/magimetal/magi-tokenizer/blob/main/docs/gpt-6-estimates.md)
+match OpenAI's GPT-6.x tokenizer. This does not confirm any of the three route
+encodings or include request framing. Your app chooses the model and window.
+
 ## Migrate from 0.1.x
 
 Version 0.2.0 renames the package and namespace from `magi` to

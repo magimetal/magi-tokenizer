@@ -17,11 +17,24 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - name: Install Blood 0.0.23
+      - name: Install Blood 0.0.27
         run: |
-          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/f3fc22cb0beab5bef698feaf274a7d472deb61af/tools/install/install.sh -o "$RUNNER_TEMP/blood-install.sh"
-          sh "$RUNNER_TEMP/blood-install.sh" --version 0.0.23
+          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/635fdfc3b31d20361847ba01d5da6d3fd8193937/tools/install/install.sh -o "$RUNNER_TEMP/blood-install.sh"
+          sh "$RUNNER_TEMP/blood-install.sh" --version 0.0.27
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Verify Blood version inside and outside workspace
+        run: |
+          # blood --version can silently fall back when the pinned toolchain is unavailable, so check the pin too.
+          grep -F 'toolchain: "0.0.27"' workspace.blood
+          for dir in "$GITHUB_WORKSPACE" "$RUNNER_TEMP"; do
+            cd "$dir"
+            version=$(blood --version)
+            echo "$dir: $version"
+            case "$version" in
+              "blood 0.0.27" | "blood 0.0.27 "*) ;;
+              *) exit 1 ;;
+            esac
+          done
       - name: Check library and consumers
         run: |
           blood check && blood lint

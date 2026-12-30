@@ -1,5 +1,10 @@
 # Blood changelog
 
+## Unreleased
+
+- Updated workspace and CI from Blood 0.0.23 to 0.0.27 ([#35](https://github.com/magimetal/magi-tokenizer/issues/35)).
+- Tokenizer API, vocabulary data and Unicode tables remain unchanged.
+
 ## 0.2.1 · 2026-12-28
 
 - Document ordinary `o200k_base` as a local text estimate for `gpt-6.2-sol`,

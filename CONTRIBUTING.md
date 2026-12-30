@@ -81,11 +81,19 @@ cargo run --release --locked --manifest-path bench/Cargo.toml -- verify
 Each run must end with `Verified 72 encoding/workload combinations without
 timing.` That is 12 public cases for each of six encodings. A filtered run
 reports a smaller total. CI also counts the cases for each encoding. If you add
-or remove a workload, update those counts in `.github/workflows/blood.yml`.
+or remove a workload, update those counts in `.github/workflows/blood.yml`, and
+the total here and in `blood/README.md`.
 
-To time embedded tables, set `MAGI_TOKENIZER_BLOOD_EMBEDDED=1` and replace
-`verify` with `bench`. Add `MAGI_TOKENIZER_BLOOD_BASELINE=blood/tokenizer` to
-compare with owned, and `MAGI_TOKENIZER_BLOOD_BASELINE_MAPPED=1` for mapped.
+To time embedded tables, keep those variables unset and set them only for each
+command. The commands below use no baseline, an owned baseline and a mapped
+baseline:
+
+```sh
+MAGI_TOKENIZER_BLOOD_EMBEDDED=1 cargo run --release --locked --manifest-path bench/Cargo.toml -- bench
+MAGI_TOKENIZER_BLOOD_EMBEDDED=1 MAGI_TOKENIZER_BLOOD_BASELINE=blood/tokenizer cargo run --release --locked --manifest-path bench/Cargo.toml -- bench
+MAGI_TOKENIZER_BLOOD_EMBEDDED=1 MAGI_TOKENIZER_BLOOD_BASELINE=blood/tokenizer MAGI_TOKENIZER_BLOOD_BASELINE_MAPPED=1 cargo run --release --locked --manifest-path bench/Cargo.toml -- bench
+```
+
 Use `;` instead of `:` for Windows path lists. Historical results retain paths
 from their own commits.
 

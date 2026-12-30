@@ -1,0 +1,31 @@
+namespace magi_cli
+
+test "encode stdin accepts empty input and embedded NUL" {
+    let m = magi_tokenizer.Tokenizer.new()?
+    provide { std.sys.Stdio.Capture } {
+        encode_stdin(m)?
+        assert std.sys.Stdio.Capture.stdout_text()? == "[]\n"
+        std.sys.Stdio.Capture.clear_stdout()
+
+        std.sys.Stdio.Capture.feed_text("left\u{0}right")
+        encode_stdin(m)?
+        assert std.sys.Stdio.Capture.stdout_text()? == "[4530,188,2460]\n"
+    }
+}
+
+test "encode stdin rejects invalid and truncated UTF-8 before writing stdout" {
+    let m = magi_tokenizer.Tokenizer.new()?
+    let inputs: Vec<Vec<u8>> = [[97, 0xff, 98], [97, 0xf0, 0x9f, 0x8c]]
+    for input in inputs {
+        provide { std.sys.Stdio.Capture } {
+            std.sys.Stdio.Capture.feed(input)
+            let malformed = false
+            encode_stdin(m) catch {
+                Malformed { .. } => malformed = true,
+                std.sys.IoError { .. } => assert false,
+            }
+            assert malformed
+            assert std.sys.Stdio.Capture.stdout_bytes().is_empty()
+        }
+    }
+}

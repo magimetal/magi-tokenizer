@@ -7,6 +7,20 @@
 - Updated the maintainer CLI and data generator to consume UTF-8 buffers ([#37](https://github.com/magimetal/magi-tokenizer/issues/37)).
 - Library behavior, API, vocabulary data and Unicode tables did not change.
 
+### Release verification
+
+Release commit [7657905](https://github.com/magimetal/magi-tokenizer/commit/7657905c4baefb010567926eadf0423a19751fd8)
+passed both CI workflows. On macOS 27.0.1 (arm64) with Blood 0.0.27,
+check, lint and all 33 uncached release tests passed. Public reference
+verification passed all 72 checks in each of the embedded, mapped and owned
+modes. The unfiltered release benchmark with assets passed all 84 checks in
+embedded mode, including `fixture_200k` and `session_snapshots` for all six
+encodings.
+
+Fresh apps installed `blood-v0.2.2` from GitHub on Blood 0.0.27 and 0.0.23.
+All locks resolved to the release commit. The six-encoding demo and
+`magi.core` coexistence check passed on both versions with frozen locks.
+
 ## 0.2.1 · 2026-12-28
 
 - Document ordinary `o200k_base` as a local text estimate for `gpt-6.2-sol`,

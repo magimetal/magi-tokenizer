@@ -9,11 +9,11 @@ see [upstream safety notes](https://github.com/anomalyco/blood/blob/v0.0.27/.git
 From a Blood 0.0.27 application:
 
 ```sh
-blood pkg add https://github.com/magimetal/magi-tokenizer.git --tag=blood-v0.2.1 --path=blood --name=magi_tokenizer
+blood pkg add https://github.com/magimetal/magi-tokenizer.git --tag=blood-v0.2.2 --path=blood --name=magi_tokenizer
 ```
 
 Blood reserves `blood` as a package name. Use `--name=magi_tokenizer` and keep
-`package.lock`. Replace `--tag=blood-v0.2.1` with `--rev=FULL_COMMIT_SHA` to
+`package.lock`. Replace `--tag=blood-v0.2.2` with `--rev=FULL_COMMIT_SHA` to
 select a specific revision. No install scripts or capability grants needed.
 The package claims only `magi_tokenizer`, so your app can own `magi.*`.
 

@@ -22,7 +22,7 @@ agrees on eight examples. Exact route encodings remain unconfirmed.
 Add the Git dependency from your Blood 0.0.27 app:
 
 ```sh
-blood pkg add https://github.com/magimetal/magi-tokenizer.git --tag=blood-v0.2.1 --path=blood --name=magi_tokenizer
+blood pkg add https://github.com/magimetal/magi-tokenizer.git --tag=blood-v0.2.2 --path=blood --name=magi_tokenizer
 ```
 
 Keep `package.lock` for reproducible builds. Blood reserves the name `blood`,

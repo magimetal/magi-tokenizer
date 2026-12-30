@@ -50,21 +50,44 @@ checks rank counts and merge counts. All six encodings ship together.
 
 ## Cross-language checks
 
-Build CLI above. On Unix, fix source input and choose packaged Blood data:
+Build CLI above. On Unix, fix source input and export tables to an unused
+directory. Never modify files in use by mapped tokenizers:
 
 ```sh
-export BLOOD_THREADS=4 MAGI_TOKENIZER_SOURCE=rust/src:bench/src
-export MAGI_TOKENIZER_BLOOD=blood MAGI_TOKENIZER_BLOOD_EMBEDDED=1
-cargo run --release --locked --manifest-path bench/Cargo.toml -- verify
-cargo run --release --locked --manifest-path bench/Cargo.toml -- bench
+export BLOOD_THREADS=4 MAGI_TOKENIZER_SOURCE=rust/src:bench/src MAGI_TOKENIZER_BLOOD=blood
+unset MAGI_TOKENIZER_ASSETS
+blood/tokenizer prepare blood/tables
 ```
 
-Use `;` instead of `:` for Windows path lists. For file-backed comparison,
-export to an unused directory with `blood/tokenizer prepare blood/tables`.
-Set `MAGI_TOKENIZER_BLOOD_BASELINE=blood/tokenizer` to compare embedded
-with owned, or also set `MAGI_TOKENIZER_BLOOD_BASELINE_MAPPED=1` for mapped.
-Never modify files in use by mapped tokenizers. Historical results retain
-paths from their own commits.
+CI checks all three table modes with the same CLI and tables. The first run
+covers embedded tables, with mapped tables as baseline:
+
+```sh
+MAGI_TOKENIZER_BLOOD_EMBEDDED=1 MAGI_TOKENIZER_BLOOD_BASELINE=blood/tokenizer \
+  MAGI_TOKENIZER_BLOOD_BASELINE_MAPPED=1 \
+  cargo run --release --locked --manifest-path bench/Cargo.toml -- verify
+```
+
+The second run covers owned tables, which the CLI reads into memory. Owned is
+the default, so unset every mode and baseline variable. The driver tests only
+whether a variable is present: even `0` or an empty value turns it on.
+
+```sh
+unset MAGI_TOKENIZER_BLOOD_EMBEDDED MAGI_TOKENIZER_BLOOD_MAPPED
+unset MAGI_TOKENIZER_BLOOD_BASELINE MAGI_TOKENIZER_BLOOD_BASELINE_MAPPED
+cargo run --release --locked --manifest-path bench/Cargo.toml -- verify
+```
+
+Each run must end with `Verified 72 encoding/workload combinations without
+timing.` That is 12 public cases for each of six encodings. A filtered run
+reports a smaller total. CI also counts the cases for each encoding. If you add
+or remove a workload, update those counts in `.github/workflows/blood.yml`.
+
+To time embedded tables, set `MAGI_TOKENIZER_BLOOD_EMBEDDED=1` and replace
+`verify` with `bench`. Add `MAGI_TOKENIZER_BLOOD_BASELINE=blood/tokenizer` to
+compare with owned, and `MAGI_TOKENIZER_BLOOD_BASELINE_MAPPED=1` for mapped.
+Use `;` instead of `:` for Windows path lists. Historical results retain paths
+from their own commits.
 
 ## Releases
 

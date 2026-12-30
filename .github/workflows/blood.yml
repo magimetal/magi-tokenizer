@@ -72,6 +72,7 @@ jobs:
           ./run-app
       - uses: dtolnay/rust-toolchain@stable
       - name: Verify embedded and mapped against references
+        shell: bash # Enables pipefail, so tee cannot hide a failed verification.
         env:
           BLOOD_THREADS: 4
           MAGI_TOKENIZER_SOURCE: rust/src:bench/src
@@ -82,9 +83,40 @@ jobs:
         run: |
           blood build magi_cli.main --release -o blood/tokenizer
           blood/tokenizer prepare blood/tables
+          chmod -R a-w blood/tables
           for name in o200k_base o200k_harmony cl100k_base r50k_base p50k_base p50k_edit; do
             embedded=$(printf %s 'Hello, world!' | blood/tokenizer encode-embedded "$name")
             owned=$(printf %s 'Hello, world!' | blood/tokenizer encode blood/tables "$name")
             test "$embedded" = "$owned"
           done
-          cargo run --release --locked --manifest-path bench/Cargo.toml -- verify
+          env | grep '^MAGI_TOKENIZER_' | sort
+          cargo run --release --locked --manifest-path bench/Cargo.toml -- verify | tee "$RUNNER_TEMP/verify-embedded-mapped.log"
+      - name: Verify owned against references
+        shell: bash
+        env:
+          BLOOD_THREADS: 4
+          MAGI_TOKENIZER_SOURCE: rust/src:bench/src
+          MAGI_TOKENIZER_BLOOD: blood
+        run: |
+          # The driver tests presence, so even 0 would select another mode.
+          unset MAGI_TOKENIZER_BLOOD_EMBEDDED MAGI_TOKENIZER_BLOOD_MAPPED
+          unset MAGI_TOKENIZER_BLOOD_BASELINE MAGI_TOKENIZER_BLOOD_BASELINE_MAPPED
+          unset MAGI_TOKENIZER_ASSETS
+          env | grep '^MAGI_TOKENIZER_' | sort
+          cargo run --release --locked --manifest-path bench/Cargo.toml -- verify | tee "$RUNNER_TEMP/verify-owned.log"
+      - name: Require all 72 public cases in every mode
+        shell: bash
+        run: |
+          check() {
+            log="$RUNNER_TEMP/verify-$1.log"
+            echo "$1:"
+            grep -Fx 'Verified 72 encoding/workload combinations without timing.' "$log"
+            for name in o200k harmony cl100k r50k p50k p50k_edit; do
+              cases=$(sed -nE "s#^($name/[a-z0-9_A-Z]+): exact ids [^;]*$2\$#\1#p" "$log" | sort -u | wc -l)
+              echo "  $name: $cases of 12"
+              test "$cases" -eq 12
+            done
+          }
+          # The driver reports one result per Blood run: two with a baseline, one without.
+          check embedded-mapped '; blood/tokenizer exact; blood/tokenizer exact'
+          check owned '; blood/tokenizer exact'

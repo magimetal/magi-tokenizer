@@ -50,8 +50,8 @@ priv fn emit(dir: str, name: str, bytes: [u8]) needs { std.sys.Fs } fails { std.
         pos = end
     }
     code.push("    data\n}\n")
-    let data: [u8] = code
-    std.sys.Fs.write("$dir/$name.blood", data.to_vec())?
+    let data = std.text.into_bytes(move code)
+    std.sys.Fs.write("$dir/$name.blood", std.bytes.Bytes.into_vec(move data))?
 }
 
 pub fn main() -> u8 fails { std.sys.IoError, Malformed } {

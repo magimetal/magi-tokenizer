@@ -234,7 +234,7 @@ priv fn memory(m: magi_tokenizer.Tokenizer, mib: u64, emit: bool, fallback: bool
         state ^= state << 17
         b.push_byte(if (state & 1) == 0 { 'a' } else { 'b' })
     }
-    let text = Vec.into_str(std.bytes.Bytes.into_vec(move b))?
+    let text = std.bytes.Bytes.into_str(move b)?
     let h = magi_tokenizer.Harness {}
     if fallback { h.fail_after_stitches = .Some(0) }
     let start = std.sys.Clock.now()
@@ -246,7 +246,8 @@ priv fn memory(m: magi_tokenizer.Tokenizer, mib: u64, emit: bool, fallback: bool
 }
 
 priv fn encode_stdin(m: magi_tokenizer.Tokenizer) needs { std.sys.Stdio } fails { std.sys.IoError, Malformed } {
-    let text = std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?
+    let input = std.sys.Stdio.read_all_bytes(std.u64.MAX)?
+    let text = std.bytes.Bytes.into_str(move input)?
     let ids = m.encode_ordinary(text)
     std.sys.Stdio.write_out(std.json.encode(ids))?
     std.sys.Stdio.write_out("\n")?

@@ -24,7 +24,7 @@ jobs:
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - name: Verify Blood version inside and outside workspace
         run: |
-          # blood --version ignores the workspace pin, so check the pin too.
+          # blood --version can silently fall back when the pinned toolchain is unavailable, so check the pin too.
           grep -F 'toolchain: "0.0.27"' workspace.blood
           for dir in "$GITHUB_WORKSPACE" "$RUNNER_TEMP"; do
             cd "$dir"

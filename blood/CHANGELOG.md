@@ -1,9 +1,11 @@
 # Blood changelog
 
-## Unreleased
+## 0.2.2 · 2026-12-30
 
 - Updated workspace and CI from Blood 0.0.23 to 0.0.27 ([#35](https://github.com/magimetal/magi-tokenizer/issues/35)).
-- Tokenizer API, vocabulary data and Unicode tables remain unchanged.
+- CI verifies embedded, mapped and owned tables ([#36](https://github.com/magimetal/magi-tokenizer/issues/36)).
+- Updated the maintainer CLI and data generator to consume UTF-8 buffers ([#37](https://github.com/magimetal/magi-tokenizer/issues/37)).
+- Library behavior, API, vocabulary data and Unicode tables did not change.
 
 ## 0.2.1 · 2026-12-28
 

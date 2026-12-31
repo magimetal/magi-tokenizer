@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
       - name: Install Blood 0.0.27
@@ -70,7 +70,9 @@ jobs:
           blood check
           blood build magi.app.main --release --frozen -o run-app
           ./run-app
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
       - name: Verify embedded and mapped against references
         shell: bash # Enables pipefail, so tee cannot hide a failed verification.
         env:

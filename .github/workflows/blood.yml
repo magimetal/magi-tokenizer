@@ -44,7 +44,8 @@ jobs:
       - name: Check library and consumers
         run: |
           blood pkg fetch
-          blood check --frozen && blood lint
+          blood check --frozen
+          blood lint
           git diff --exit-code HEAD -- package.lock
           BLOOD_NO_VERDICT_CACHE=1 BLOOD_THREADS=4 blood test --release
           blood build demo.main --release -o .blood/demo

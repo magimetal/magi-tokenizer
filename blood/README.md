@@ -6,10 +6,24 @@ see [upstream safety notes](https://github.com/anomalyco/blood/blob/v0.0.29/.git
 
 ## Install
 
-From a Blood 0.0.29 application, replace `FULL_COMMIT_SHA` with the full commit ID to install:
+If your app uses Blood 0.0.29, choose a commit from `main` that includes the
+Blood 0.0.29 upgrade. To print the full commit ID at the tip of `main`, run:
+
+```sh
+git ls-remote https://github.com/magimetal/magi-tokenizer.git refs/heads/main
+```
+
+Once `main` includes the upgrade, use the first field of that output in place
+of `FULL_COMMIT_SHA`:
 
 ```sh
 blood pkg add https://github.com/magimetal/magi-tokenizer.git --rev=FULL_COMMIT_SHA --path=blood --name=magi_tokenizer
+```
+
+If your app uses Blood 0.0.27, install the published version:
+
+```sh
+blood pkg add https://github.com/magimetal/magi-tokenizer.git --tag=blood-v0.2.2 --path=blood --name=magi_tokenizer
 ```
 
 Blood reserves `blood` as a package name. Use `--name=magi_tokenizer` and keep
@@ -59,7 +73,8 @@ Version 0.2.0 renames the package and namespace from `magi` to
 encodings and method signatures are unchanged.
 
 1. Run `blood pkg remove magi`.
-2. Add `magi_tokenizer` with the [install command](#install).
+2. Add `magi_tokenizer` using the [install command for your Blood version](#install).
+   On Blood 0.0.29, pin a `main` commit that includes the upgrade.
 3. Change qualified names:
 
 ```blood
@@ -73,7 +88,10 @@ The old release stays available under its old name:
 
 ## Build from source
 
-Run at repository root with Blood 0.0.29 and Clang 16+:
+Run at repository root with Blood 0.0.29 and Clang 16+.
+
+After upgrading an existing checkout to Blood 0.0.29, run `blood load .` once
+to rebuild the local store.
 
 ```sh
 blood check && blood lint && blood test --release

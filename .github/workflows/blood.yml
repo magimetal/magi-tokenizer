@@ -17,27 +17,35 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-      - name: Install Blood 0.0.27
+      - name: Install Blood 0.0.29
         run: |
-          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/635fdfc3b31d20361847ba01d5da6d3fd8193937/tools/install/install.sh -o "$RUNNER_TEMP/blood-install.sh"
-          sh "$RUNNER_TEMP/blood-install.sh" --version 0.0.27
-          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          set -euo pipefail
+          install_dir=$(mktemp -d "$RUNNER_TEMP/blood.XXXXXX")
+          archive="$install_dir/blood.tar.gz"
+          curl --disable --fail --silent --show-error --location --retry 3 \
+            --proto '=https' --proto-redir '=https' --output "$archive" \
+            https://github.com/anomalyco/blood/releases/download/v0.0.29/blood-0.0.29-linux-x86_64.tar.gz
+          printf '%s  %s\n' 9b79537d6096747979ea1d63d92a14aacd4a041ab8e1b4c6e8e74329ab421083 "$archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$install_dir"
+          printf '%s\n' "$install_dir" >> "$GITHUB_PATH"
       - name: Verify Blood version inside and outside workspace
         run: |
-          # blood --version can silently fall back when the pinned toolchain is unavailable, so check the pin too.
-          grep -F 'toolchain: "0.0.27"' workspace.blood
+          # Verify both the workspace pin and the executable on PATH.
+          grep -F 'toolchain: "0.0.29"' workspace.blood
           for dir in "$GITHUB_WORKSPACE" "$RUNNER_TEMP"; do
             cd "$dir"
             version=$(blood --version)
             echo "$dir: $version"
             case "$version" in
-              "blood 0.0.27" | "blood 0.0.27 "*) ;;
+              "blood 0.0.29" | "blood 0.0.29 "*) ;;
               *) exit 1 ;;
             esac
           done
       - name: Check library and consumers
         run: |
-          blood check && blood lint
+          blood pkg fetch
+          blood check --frozen && blood lint
+          git diff --exit-code HEAD -- package.lock
           BLOOD_NO_VERDICT_CACHE=1 BLOOD_THREADS=4 blood test --release
           blood build demo.main --release -o .blood/demo
           .blood/demo

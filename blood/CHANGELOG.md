@@ -1,5 +1,9 @@
 # Blood changelog
 
+## Unreleased
+
+- Updated the Blood workspace and CI to Blood 0.0.29. Vocabulary and Unicode data are unchanged.
+
 ## 0.2.2 · 2026-12-30
 
 - Updated workspace and CI from Blood 0.0.23 to 0.0.27 ([#35](https://github.com/magimetal/magi-tokenizer/issues/35)).

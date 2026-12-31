@@ -1,20 +1,19 @@
 # magi-tokenizer in Blood
 
-Native Blood 0.0.27. No Rust library, subprocess, FFI, or third-party package required.
+Native Blood 0.0.29. No Rust library, subprocess, FFI, or third-party package required.
 Rust remains available as reference and benchmark driver. Blood is pre-alpha;
-see [upstream safety notes](https://github.com/anomalyco/blood/blob/v0.0.27/.github/SECURITY.md).
+see [upstream safety notes](https://github.com/anomalyco/blood/blob/v0.0.29/.github/SECURITY.md).
 
 ## Install
 
-From a Blood 0.0.27 application:
+From a Blood 0.0.29 application, replace `FULL_COMMIT_SHA` with the full commit ID to install:
 
 ```sh
-blood pkg add https://github.com/magimetal/magi-tokenizer.git --tag=blood-v0.2.2 --path=blood --name=magi_tokenizer
+blood pkg add https://github.com/magimetal/magi-tokenizer.git --rev=FULL_COMMIT_SHA --path=blood --name=magi_tokenizer
 ```
 
 Blood reserves `blood` as a package name. Use `--name=magi_tokenizer` and keep
-`package.lock`. Replace `--tag=blood-v0.2.2` with `--rev=FULL_COMMIT_SHA` to
-select a specific revision. No install scripts or capability grants needed.
+`package.lock`. No install scripts or capability grants needed.
 The package claims only `magi_tokenizer`, so your app can own `magi.*`.
 
 ```blood
@@ -74,7 +73,7 @@ The old release stays available under its old name:
 
 ## Build from source
 
-Run at repository root with Blood 0.0.27 and Clang 16+:
+Run at repository root with Blood 0.0.29 and Clang 16+:
 
 ```sh
 blood check && blood lint && blood test --release

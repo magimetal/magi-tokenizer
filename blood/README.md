@@ -1,13 +1,13 @@
 # magi-tokenizer in Blood
 
-Native Blood 0.0.29. No Rust library, subprocess, FFI, or third-party package required.
+Native Blood 0.0.30. No Rust library, subprocess, FFI, or third-party package required.
 Rust remains available as reference and benchmark driver. Blood is pre-alpha;
-see [upstream safety notes](https://github.com/anomalyco/blood/blob/v0.0.29/.github/SECURITY.md).
+see [upstream safety notes](https://github.com/anomalyco/blood/blob/v0.0.30/.github/SECURITY.md).
 
 ## Install
 
-If your app uses Blood 0.0.29, choose a commit from `main` that includes the
-Blood 0.0.29 upgrade. To print the full commit ID at the tip of `main`, run:
+If your app uses Blood 0.0.30, choose a commit from `main` that includes the
+Blood 0.0.30 upgrade. To print the full commit ID at the tip of `main`, run:
 
 ```sh
 git ls-remote https://github.com/magimetal/magi-tokenizer.git refs/heads/main
@@ -74,7 +74,7 @@ encodings and method signatures are unchanged.
 
 1. Run `blood pkg remove magi`.
 2. Add `magi_tokenizer` using the [install command for your Blood version](#install).
-   On Blood 0.0.29, pin a `main` commit that includes the upgrade.
+   On Blood 0.0.30, pin a `main` commit that includes the upgrade.
 3. Change qualified names:
 
 ```blood
@@ -88,9 +88,12 @@ The old release stays available under its old name:
 
 ## Build from source
 
-Run at repository root with Blood 0.0.29 and Clang 16+.
+Run at repository root with Blood 0.0.30. Use Apple Clang 17+ or upstream
+Clang 18+ on macOS arm64, Clang 18+ on Linux arm64, and Clang 16+ on Linux
+x86-64. Set `BLOOD_CC` if the default `clang` is too old. On Debian 12
+arm64, install `clang-19` and `lld-19` and use `BLOOD_CC=clang-19`.
 
-After upgrading an existing checkout to Blood 0.0.29, run `blood load .` once
+After upgrading an existing checkout to Blood 0.0.30, run `blood load .` once
 to rebuild the local store.
 
 ```sh

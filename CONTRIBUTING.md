@@ -1,10 +1,10 @@
 # Maintainer commands
 
-Run from the repository root. Use Blood 0.0.29 for the Blood checks. Consumers do not run generators.
+Run from the repository root. Use Blood 0.0.30 for the Blood checks. Consumers do not run generators.
 
 ## Build and check
 
-After upgrading an existing checkout to Blood 0.0.29, run `blood load .` once
+After upgrading an existing checkout to Blood 0.0.30, run `blood load .` once
 to rebuild the local store.
 
 ```sh

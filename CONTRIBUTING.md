@@ -1,8 +1,11 @@
 # Maintainer commands
 
-Run from repository root. Consumers do not run generators.
+Run from the repository root. Use Blood 0.0.29 for the Blood checks. Consumers do not run generators.
 
 ## Build and check
+
+After upgrading an existing checkout to Blood 0.0.29, run `blood load .` once
+to rebuild the local store.
 
 ```sh
 cargo build --release --locked --manifest-path rust/Cargo.toml

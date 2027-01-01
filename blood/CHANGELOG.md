@@ -1,10 +1,10 @@
 # Blood changelog
 
-## Unreleased
+## 0.2.3
 
-- Updated the Blood workspace and CI to Blood 0.0.30. The Blood CI matrix tests macOS arm64 and both Linux architectures.
-
-- Updated the Blood workspace and CI to Blood 0.0.29. Vocabulary and Unicode data are unchanged.
+- Updated the workspace from Blood 0.0.27 to 0.0.30 ([#45](https://github.com/magimetal/magi-tokenizer/issues/45)). Use Blood 0.0.30 for this release. On arm64, use Apple Clang 17+ or upstream Clang 18+.
+- Blood CI now verifies the package and all three table modes on macOS arm64, Linux x86-64, and Linux arm64.
+- The tokenizer API, token IDs, vocabulary, and Unicode tables are unchanged.
 
 ## 0.2.2 · 2026-12-30
 

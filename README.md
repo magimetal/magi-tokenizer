@@ -19,18 +19,10 @@ agrees on eight examples. Exact route encodings remain unconfirmed.
 
 ## Blood
 
-If your app uses Blood 0.0.30, choose a commit from `main` that includes the
-Blood 0.0.30 upgrade. To print the full commit ID at the tip of `main`, run:
+If your app uses Blood 0.0.30, install `blood-v0.2.3`:
 
 ```sh
-git ls-remote https://github.com/magimetal/magi-tokenizer.git refs/heads/main
-```
-
-Once `main` includes the upgrade, use the first field of that output in place
-of `FULL_COMMIT_SHA`:
-
-```sh
-blood pkg add https://github.com/magimetal/magi-tokenizer.git --rev=FULL_COMMIT_SHA --path=blood --name=magi_tokenizer
+blood pkg add https://github.com/magimetal/magi-tokenizer.git --tag=blood-v0.2.3 --path=blood --name=magi_tokenizer
 ```
 
 If your app uses Blood 0.0.27, install the published version:

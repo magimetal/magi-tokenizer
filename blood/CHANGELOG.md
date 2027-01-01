@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Updated the Blood workspace and CI to Blood 0.0.30. The Blood CI matrix tests macOS arm64 and both Linux architectures.
+
 - Updated the Blood workspace and CI to Blood 0.0.29. Vocabulary and Unicode data are unchanged.
 
 ## 0.2.2 · 2026-12-30

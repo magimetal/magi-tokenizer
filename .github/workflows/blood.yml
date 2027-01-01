@@ -11,33 +11,59 @@ permissions:
 
 jobs:
   package:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, ubuntu-24.04-arm]
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-      - name: Install Blood 0.0.29
+      - name: Install Clang for Linux arm64
+        if: matrix.os == 'ubuntu-24.04-arm'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 lld-18
+          printf '%s\n' 'BLOOD_CC=clang-18' >> "$GITHUB_ENV"
+      - name: Install Blood 0.0.30
         run: |
           set -euo pipefail
           install_dir=$(mktemp -d "$RUNNER_TEMP/blood.XXXXXX")
           archive="$install_dir/blood.tar.gz"
+          case "$(uname -sm)" in
+            'Darwin arm64')
+              host=macos-arm64
+              sum=302e8fa1c7cdf15822870f8c4577eb7fd1f4796f06beedba6f545f2ac55007ed
+              ;;
+            'Linux x86_64')
+              host=linux-x86_64
+              sum=634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab
+              ;;
+            'Linux aarch64')
+              host=linux-arm64
+              sum=db755c912a1de54152ba1cb7bebcc0cf7266356416df4f29e650df3bae96a387
+              ;;
+            *) echo 'Unsupported Blood host' >&2; exit 1 ;;
+          esac
+          "${BLOOD_CC:-clang}" --version
           curl --disable --fail --silent --show-error --location --retry 3 \
             --proto '=https' --proto-redir '=https' --output "$archive" \
-            https://github.com/anomalyco/blood/releases/download/v0.0.29/blood-0.0.29-linux-x86_64.tar.gz
-          printf '%s  %s\n' 9b79537d6096747979ea1d63d92a14aacd4a041ab8e1b4c6e8e74329ab421083 "$archive" | sha256sum -c -
+            "https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-$host.tar.gz"
+          printf '%s  %s\n' "$sum" "$archive" | shasum -a 256 -c -
           tar -xzf "$archive" -C "$install_dir"
           printf '%s\n' "$install_dir" >> "$GITHUB_PATH"
       - name: Verify Blood version inside and outside workspace
         run: |
           # Verify both the workspace pin and the executable on PATH.
-          grep -F 'toolchain: "0.0.29"' workspace.blood
+          grep -F 'toolchain: "0.0.30"' workspace.blood
           for dir in "$GITHUB_WORKSPACE" "$RUNNER_TEMP"; do
             cd "$dir"
             version=$(blood --version)
             echo "$dir: $version"
             case "$version" in
-              "blood 0.0.29" | "blood 0.0.29 "*) ;;
+              "blood 0.0.30" | "blood 0.0.30 "*) ;;
               *) exit 1 ;;
             esac
           done

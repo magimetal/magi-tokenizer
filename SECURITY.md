@@ -10,4 +10,4 @@ Include the package, its version or commit, the Rust or Blood version, the opera
 
 ## Known limits
 
-Blood is pre-alpha. See its [upstream safety notes](https://github.com/anomalyco/blood/blob/v0.0.29/.github/SECURITY.md).
+Blood is pre-alpha. See its [upstream safety notes](https://github.com/anomalyco/blood/blob/v0.0.30/.github/SECURITY.md).
